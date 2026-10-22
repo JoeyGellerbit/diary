@@ -11,7 +11,7 @@ import java.io.InputStream
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
 
-class ImageStore(private val directory: File) {
+class ImageStore(private val directory: File, private val availableSpace: () -> Long = { directory.usableSpace }) {
     val mutex = Mutex()
     private val pending = mutableMapOf<String, String>()
 
@@ -29,13 +29,13 @@ class ImageStore(private val directory: File) {
         try {
             openSource().use { input ->
                 val expectedSize = runCatching { input.available().toLong() }.getOrDefault(0L)
-                if (directory.usableSpace < expectedSize + 1024 * 1024) throw IOException("手机可用空间不足")
+                if (availableSpace() < expectedSize + 1024 * 1024) throw IOException("手机可用空间不足")
                 FileOutputStream(temporary).use { output ->
                     input.copyTo(output)
                     output.fd.sync()
                 }
             }
-            if (directory.usableSpace < 1024 * 1024) throw IOException("手机可用空间不足")
+            if (availableSpace() < 1024 * 1024) throw IOException("手机可用空间不足")
             validate(temporary)
             if (!temporary.renameTo(target)) throw IOException("无法保存图片副本")
             pending[name] = owner

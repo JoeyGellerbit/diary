@@ -156,6 +156,58 @@ class DiaryRepositoryTest {
         assertFalse(repository.images.file(uncommitted).exists())
     }
 
+    @Test fun failedDeleteKeepsTheCommittedDiaryImageAndSessionUsable() = runBlocking {
+        val opened = repository.open(day)
+        val image = repository.importImage(opened.session) { ByteArrayInputStream(png()) }
+        repository.save(opened.session, listOf(DiaryBlock(text = "删除前"), DiaryBlock(imageName = image)), 1)
+        val sqlite = database.openHelper.writableDatabase
+        sqlite.execSQL("CREATE TRIGGER fail_delete BEFORE DELETE ON diaries BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END")
+        var failed = false
+        try { repository.delete(opened.session) } catch (_: Exception) { failed = true }
+        assertTrue(failed)
+        assertEquals(image, database.diaryDao().blocks(day.toString()).last().imageName)
+        assertTrue(repository.images.file(image).isFile)
+        sqlite.execSQL("DROP TRIGGER fail_delete")
+        repository.delete(opened.session)
+        assertFalse(repository.open(day).exists)
+    }
+
+    @Test fun largeCameraImageIsSampledAndExifRotationIsApplied() = runBlocking {
+        val source = File(directory, "camera.jpg")
+        val bitmap = Bitmap.createBitmap(4000, 3000, Bitmap.Config.ARGB_8888)
+        source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        bitmap.recycle()
+        androidx.exifinterface.media.ExifInterface(source).apply {
+            setAttribute(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+        val opened = repository.open(day)
+        val image = repository.importImage(opened.session) { source.inputStream() }
+        val decoded = repository.images.decode(image, 1100)
+        assertTrue(decoded.height > decoded.width)
+        assertTrue(maxOf(decoded.width, decoded.height) <= 1100)
+        decoded.recycle()
+    }
+
+    @Test fun insufficientSpaceDuringCopyKeepsThePreviousDiaryAndNoPartialImage() = runBlocking {
+        val opened = repository.open(day)
+        val image = repository.importImage(opened.session) { ByteArrayInputStream(png()) }
+        repository.save(opened.session, listOf(DiaryBlock(text = "原记录"), DiaryBlock(imageName = image)), 1)
+        var space = 10L * 1024 * 1024
+        val store = ImageStore(File(directory, "images")) { space }
+        assertThrows(IOException::class.java) {
+            store.import("test-owner") {
+                object : ByteArrayInputStream(png()) {
+                    override fun close() { super.close(); space = 0 }
+                }
+            }
+        }
+        assertTrue(repository.images.file(image).isFile)
+        assertEquals(1, File(directory, "images").listFiles()!!.size)
+        assertEquals("原记录", database.diaryDao().blocks(day.toString()).first().text)
+    }
+
     private fun png(): ByteArray {
         val bitmap = Bitmap.createBitmap(24, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.GREEN) }
         return ByteArrayOutputStream().use { stream ->

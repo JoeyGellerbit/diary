@@ -99,11 +99,44 @@ class DiaryViewModelTest {
         assertNull(viewModel.editor.value)
     }
 
+    @Test fun failedDeleteKeepsInputAndAllowsRetry() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val id = viewModel.editor.value!!.blocks.single().id
+        viewModel.changeText(id, TextFieldValue("仍可访问的内容")); advanceUntilIdle()
+        gateway.failDelete = true
+        viewModel.delete(); advanceUntilIdle()
+        assertEquals("仍可访问的内容", viewModel.editor.value!!.blocks.single().value.text)
+        assertFalse(viewModel.editor.value!!.closing)
+        assertNotNull(viewModel.notice.value)
+        gateway.failDelete = false
+        viewModel.delete(); advanceUntilIdle()
+        assertNull(viewModel.editor.value)
+    }
+
+    @Test fun selectionEndInsertionAndImageRemovalPreserveTextAndComposition() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val id = viewModel.editor.value!!.blocks.single().id
+        viewModel.changeText(id, TextFieldValue("中文\n表情🌿继续", TextRange(0, 3)))
+        viewModel.focused(id)
+        viewModel.prepareImport {}; advanceUntilIdle()
+        viewModel.importImage { error("unused") }; advanceUntilIdle()
+        assertEquals("中文\n", gateway.blocks.first().text)
+        assertEquals("表情🌿继续", gateway.blocks.last().text)
+        val trailing = viewModel.editor.value!!.blocks.last()
+        viewModel.changeText(trailing.id, trailing.value.copy(composition = TextRange(0, 2)))
+        advanceUntilIdle()
+        assertEquals(TextRange(0, 2), viewModel.editor.value!!.blocks.last().value.composition)
+        val imageId = viewModel.editor.value!!.blocks.first { it.imageName != null }.id
+        viewModel.removeImage(imageId); advanceUntilIdle()
+        assertEquals("中文\n表情🌿继续", gateway.blocks.single().text)
+    }
+
     private class FakeDiary : DiaryGateway {
         override val summaries = MutableStateFlow(emptyList<DiarySummary>())
         var blocks = emptyList<DiaryBlock>()
         var saveDelay = 0L
         var failSave = false
+        var failDelete = false
         var saveCount = 0
         var closed = false
         var deleted = false
@@ -116,7 +149,10 @@ class DiaryViewModelTest {
             return SaveResult(revision, true)
         }
         override suspend fun close(session: EditSession) { closed = true }
-        override suspend fun delete(session: EditSession) { deleted = true; blocks = emptyList() }
+        override suspend fun delete(session: EditSession) {
+            if (failDelete) throw IOException("模拟删除失败")
+            deleted = true; blocks = emptyList()
+        }
         override suspend fun importImage(session: EditSession, openSource: () -> InputStream) = "fake-image"
     }
 }
