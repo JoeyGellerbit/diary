@@ -28,3 +28,26 @@
 源码、规格和构建配置纳入 Git；功能完成并通过对应检查后单独提交，不自动 push。密钥、本机路径、构建缓存、APK 和用户日记不纳入 Git。
 
 工具兼容性依据：[AGP 8.9](https://developer.android.com/build/releases/agp-8-9-0-release-notes)、[Kotlin 2.1.20](https://kotlinlang.org/docs/whatsnew2120.html)。
+
+## 发布 APK
+
+本机已生成个人 release 签名，后续构建沿用 `.local/signing/diary-release.p12` 和 `release.properties`，不要重新生成或删除。仅在新项目首次配置签名时运行 `scripts/create-release-key.ps1`；脚本会拒绝覆盖已有文件。两个签名文件由项目持有人保管，建议在电脑以外的安全位置另存；它们不包含日记，但私钥和密码不能公开或提交 Git。
+
+```powershell
+. .\scripts\use-local-tools.ps1
+.\gradlew.bat assembleRelease lintRelease
+.\scripts\verify-apk.ps1 -ApkPath .\app\build\outputs\apk\release\app-release.apk
+```
+
+应用标识固定为 `com.localdiary.app`。升级时提高 `app/build.gradle.kts` 中的 `versionCode`，沿用版本名规则及同一签名；可用 `-PdiaryVersionCode=2` 临时构建升级验证包。手机上直接打开新 APK 覆盖安装，无需卸载。不要通过卸载或清除数据解决升级问题，这会删除日记。调试包标识带 `.debug`，与正式包数据隔离。
+
+构建缓存下载完成后可加 `--offline`。运行、安装和使用应用不需要 Google 服务。表情使用系统字体；清单关闭默认可下载字体初始化器，依据见 [Emoji2 官方说明](https://developer.android.com/develop/ui/views/text-and-emoji/emoji2)。旧系统可能显示不了较新的表情，但保存的 Unicode 文字不变。
+
+## 验证
+
+```powershell
+.\gradlew.bat testDebugUnitTest
+.\gradlew.bat connectedDebugAndroidTest
+```
+
+界面测试只操作 `.debug` 包，使用合成记录；正式包和真实日记不要用于测试。API 26 与 API 35 的 AOSP 模拟器验证记录、真机待验清单见交付验收文档。Room 后续改表必须新增非破坏性迁移并保留历史 schema。

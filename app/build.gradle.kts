@@ -1,3 +1,4 @@
+import java.util.Properties
 import java.net.URI
 
 plugins {
@@ -5,6 +6,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
+}
+
+val releasePropertiesFile = rootProject.file(".local/signing/release.properties")
+val releaseProperties = Properties().apply {
+    if (releasePropertiesFile.isFile) releasePropertiesFile.inputStream().use { load(it) }
 }
 
 android {
@@ -15,9 +21,21 @@ android {
         applicationId = "com.localdiary.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = providers.gradleProperty("diaryVersionCode").orNull?.toInt() ?: 1
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (releasePropertiesFile.isFile) {
+            create("personalRelease") {
+                storeFile = rootProject.file(releaseProperties.getProperty("storeFile"))
+                storeType = "PKCS12"
+                storePassword = releaseProperties.getProperty("storePassword")
+                keyAlias = releaseProperties.getProperty("keyAlias")
+                keyPassword = releaseProperties.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
@@ -27,6 +45,8 @@ android {
         }
         release {
             isMinifyEnabled = false
+            isDebuggable = false
+            signingConfig = signingConfigs.findByName("personalRelease")
         }
     }
     compileOptions {
@@ -53,6 +73,10 @@ android {
             }
         }
     }
+}
+
+tasks.matching { it.name == "packageRelease" }.configureEach {
+    doFirst { check(releasePropertiesFile.isFile) { "请先运行 scripts/create-release-key.ps1 配置本机 release 签名。" } }
 }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }

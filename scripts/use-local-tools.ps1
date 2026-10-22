@@ -5,5 +5,5 @@ $diaryLocalSdk = Join-Path $diaryWorkspace '.local/android-sdk'
 if (Test-Path -LiteralPath $diaryLocalSdk) { $env:ANDROID_HOME = $diaryLocalSdk }
 $env:GRADLE_USER_HOME = Join-Path $diaryWorkspace '.local/gradle-home'
 $env:ANDROID_USER_HOME = Join-Path $diaryWorkspace '.local/android-user'
-$env:ANDROID_AVD_HOME = Join-Path $diaryWorkspace '.local/avd'
+$env:ANDROID_AVD_HOME = Join-Path $env:ANDROID_USER_HOME 'avd'
 $env:PATH = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:ANDROID_HOME\emulator;$env:PATH"
