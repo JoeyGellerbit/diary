@@ -1,0 +1,134 @@
+package com.localdiary.app
+
+import android.graphics.Bitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.localdiary.app.data.DiaryBlock
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.time.LocalDate
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+@OptIn(ExperimentalTestApi::class)
+class DiaryFlowTest {
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun textCalendarRotationImagePreviewAndConfirmedDeletion() {
+        val app = compose.activity.application as DiaryApplication
+        assertTrue("UI tests must use the isolated debug app", app.packageName.endsWith(".debug"))
+        dismissPrivacy()
+        runBlocking {
+            val previous = app.repository.open(LocalDate.now())
+            if (previous.exists) app.repository.delete(previous.session) else app.repository.close(previous.session)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("写今天").performClick()
+        compose.waitUntil { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty() }
+        if (compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithText("编辑").performClick()
+        compose.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement("今天记录：中文与表情 🌿\n第二段文字")
+        compose.activityRule.scenario.recreate()
+        compose.onAllNodes(hasSetTextAction()).onFirst().assertTextContains("第二段文字", substring = true)
+        compose.onNodeWithText("返回").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("写今天").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("按日期查找").performClick()
+        compose.onNodeWithContentDescription("${LocalDate.now()}，已有日记").performScrollTo().performClick()
+        compose.onNodeWithText("今天记录：中文与表情 🌿\n第二段文字").assertExists()
+        compose.onNodeWithText("返回").performClick()
+        compose.waitForIdle()
+
+        runBlocking {
+            val opened = app.repository.open(LocalDate.now())
+            val bitmap = Bitmap.createBitmap(4000, 3000, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.rgb(75, 126, 91)) }
+            val bytes = ByteArrayOutputStream().use { output -> bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output); bitmap.recycle(); output.toByteArray() }
+            val image = app.repository.importImage(opened.session) { ByteArrayInputStream(bytes) }
+            app.repository.save(opened.session, opened.blocks + DiaryBlock(imageName = image), opened.revision + 1)
+            app.repository.close(opened.session)
+        }
+        compose.onNodeWithText("写今天").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("日记图片").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("日记图片").performClick()
+        compose.onNode(hasContentDescription("日记图片") and hasAnyAncestor(isDialog())).performTouchInput {
+            pinch(Offset(width * .4f, height * .4f), Offset(width * .6f, height * .6f),
+                Offset(width * .2f, height * .2f), Offset(width * .8f, height * .8f))
+        }
+        compose.onNodeWithText("返回日记").assertExists().performClick()
+        compose.onNodeWithText("编辑").performClick()
+        compose.onNodeWithText("移除图片").performScrollTo().performClick()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithContentDescription("日记图片").assertExists()
+        compose.onNodeWithText("移除图片").performScrollTo().performClick()
+        compose.onNodeWithText("移除", substring = false).performClick()
+        compose.onNodeWithContentDescription("日记图片").assertDoesNotExist()
+        compose.onNodeWithText("完成").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("更多").performClick()
+        compose.onNodeWithText("删除日记").performClick()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("今天记录：中文与表情 🌿\n第二段文字").assertExists()
+        compose.onNodeWithText("更多").performClick()
+        compose.onNodeWithText("删除日记").performClick()
+        compose.onNodeWithText("确认删除").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("写今天").fetchSemanticsNodes().isNotEmpty() }
+        runBlocking { assertFalse(app.repository.open(LocalDate.now()).exists) }
+    }
+
+    private fun dismissPrivacy() {
+        compose.waitForIdle()
+        if (compose.onAllNodesWithText("知道了").fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithText("知道了").performClick()
+    }
+
+    @Test fun crossYearLookupAndLargeDiaryRemainUsable() {
+        val app = compose.activity.application as DiaryApplication
+        assertTrue(app.packageName.endsWith(".debug"))
+        dismissPrivacy()
+        val largeDay = LocalDate.of(2024, 6, 16)
+        val longText = "日记测试 ".repeat(2000)
+        runBlocking {
+            repeat(365) { index ->
+                val date = LocalDate.of(2023, 1, 1).plusDays(index * 2L)
+                val opened = app.repository.open(date)
+                app.repository.save(opened.session, listOf(DiaryBlock(text = "合成验收记录 $date")), opened.revision + 1)
+                app.repository.close(opened.session)
+            }
+            val opened = app.repository.open(largeDay)
+            val bitmap = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.LTGRAY) }
+            val bytes = ByteArrayOutputStream().use { output -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, output); bitmap.recycle(); output.toByteArray() }
+            val blocks = mutableListOf(DiaryBlock(text = longText))
+            repeat(10) { index ->
+                val image = app.repository.importImage(opened.session) { ByteArrayInputStream(bytes) }
+                blocks += DiaryBlock(imageName = image)
+                blocks += DiaryBlock(text = "合成图片 ${index + 1}")
+            }
+            app.repository.save(opened.session, blocks, opened.revision + 1)
+            app.repository.close(opened.session)
+        }
+        compose.onNodeWithText("按日期查找").performClick()
+        compose.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement("2024")
+        compose.onAllNodes(hasSetTextAction()).onLast().performTextReplacement("6")
+        compose.onNodeWithContentDescription("2024-06-16，已有日记").performScrollTo().performClick()
+        compose.waitUntil { compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(longText).assertExists()
+        compose.onNodeWithText("编辑").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("diary-content").performScrollToIndex(0)
+        compose.onNode(hasSetTextAction() and hasText(longText)).performTextInputSelection(TextRange(longText.length))
+        compose.onNode(hasSetTextAction() and hasText(longText)).performTextInput("，末尾补充")
+        compose.onNodeWithText("返回").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("写今天").fetchSemanticsNodes().isNotEmpty() }
+        runBlocking {
+            val restored = app.repository.open(largeDay)
+            assertEquals(10, restored.blocks.count { it.imageName != null })
+            assertEquals(longText + "，末尾补充", restored.blocks.first().text)
+            app.repository.close(restored.session)
+        }
+    }
+}

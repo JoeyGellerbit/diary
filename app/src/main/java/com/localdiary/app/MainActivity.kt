@@ -4,24 +4,33 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.localdiary.app.ui.DiaryApp
+import com.localdiary.app.ui.DiaryTheme
+import com.localdiary.app.ui.DiaryViewModel
 
 class MainActivity : ComponentActivity() {
+    private val diaryViewModel by lazy {
+        ViewModelProvider(this, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                DiaryViewModel((application as DiaryApplication).repository) as T
+        })[DiaryViewModel::class.java]
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MaterialTheme {
-                Surface(Modifier.fillMaxSize()) {
-                    Box(contentAlignment = Alignment.Center) { Text("日记") }
-                }
+            DiaryTheme {
+                DiaryApp(diaryViewModel, (application as DiaryApplication).repository.images)
             }
         }
+    }
+
+    override fun onStop() {
+        diaryViewModel.saveInBackground()
+        super.onStop()
     }
 }
