@@ -28,7 +28,7 @@
 
 ## 源码和后续更新
 
-源码位于项目根目录 `app/`，需求和任务位于 `openspec/changes/first-usable-android-diary/`。[构建说明](../../docs/BUILD.md)提供固定工具链、测试和 release 构建命令。APK 不进入 Git，源码、校验文件及本交付说明进入 Git；没有自动 push。
+源码位于项目根目录 `app/`，正式需求位于 `openspec/specs/`，首版规划和已完成任务归档于 `openspec/changes/archive/2026-10-22-first-usable-android-diary/`。[构建说明](../../docs/BUILD.md)提供固定工具链、测试和 release 构建命令。APK 不进入 Git，源码、校验文件及本交付说明进入 Git；没有自动 push。
 
 本机签名私钥和密码配置分别为项目 `.local/signing/diary-release.p12` 和 `.local/signing/release.properties`，均被 Git 忽略，由项目持有人保管并安全另存；不要公开或重新生成。后续版本沿用此签名和应用标识，提高 versionCode 后直接覆盖安装。没有原签名就无法保留原安装进行正常升级。
 
