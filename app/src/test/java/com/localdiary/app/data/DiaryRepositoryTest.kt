@@ -1,0 +1,167 @@
+package com.localdiary.app.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.localdiary.app.images.ImageStore
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.time.LocalDate
+import java.time.YearMonth
+import java.util.UUID
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.SQLiteMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], application = android.app.Application::class)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class DiaryRepositoryTest {
+    private lateinit var directory: File
+    private lateinit var database: DiaryDatabase
+    private lateinit var repository: DiaryRepository
+    private val day = LocalDate.of(2026, 10, 22)
+
+    @Before fun setUp() {
+        val shortRoot = System.getProperty("diary.test.root") ?: System.getProperty("java.io.tmpdir")
+        directory = File(shortRoot, "diary-${UUID.randomUUID()}").apply { mkdirs() }
+        reopen()
+    }
+
+    private fun reopen() {
+        database = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), DiaryDatabase::class.java,
+            File(directory, "diary.db").path).build()
+        repository = DiaryRepository(database, ImageStore(File(directory, "images")))
+    }
+
+    @After fun tearDown() { database.close(); directory.deleteRecursively() }
+
+    @Test fun sameDateHasOneEntryAndLatestRevisionSurvivesReopen() = runBlocking {
+        val opened = repository.open(day)
+        repository.save(opened.session, listOf(DiaryBlock(text = "最新文字\n你好 🌿")), 2)
+        repository.save(opened.session, listOf(DiaryBlock(text = "较早的快照")), 1)
+        assertEquals(1, repository.summaries.first().size)
+        database.close(); reopen()
+        assertEquals("最新文字\n你好 🌿", repository.open(day).blocks.single().text)
+    }
+
+    @Test fun blankNewDiaryIsAbsentButExistingDiaryCanBecomeBlank() = runBlocking {
+        val opened = repository.open(day)
+        repository.save(opened.session, listOf(DiaryBlock(text = " \n\t")), 1)
+        assertTrue(repository.summaries.first().isEmpty())
+        repository.save(opened.session, listOf(DiaryBlock(text = "记录")), 2)
+        repository.save(opened.session, listOf(DiaryBlock()), 3)
+        assertTrue(repository.open(day).exists)
+        assertTrue(repository.summaries.first().single().excerpt.isNullOrEmpty())
+    }
+
+    @Test fun summariesAndMonthQueriesUseDiaryDateRatherThanCreationTime() = runBlocking {
+        for (date in listOf(day, LocalDate.of(2025, 1, 2), day.minusDays(1))) {
+            val opened = repository.open(date)
+            repository.save(opened.session, listOf(DiaryBlock(text = date.toString())), 1)
+        }
+        assertEquals(listOf(day.toString(), day.minusDays(1).toString(), "2025-01-02"), repository.summaries.first().map { it.day })
+        assertEquals(listOf(day.minusDays(1), day), repository.datesInMonth(YearMonth.of(2026, 10)))
+    }
+
+    @Test fun importedBytesAndBlockOrderRemainAfterSourceDeletionAndReopen() = runBlocking {
+        val source = File(directory, "source.png").apply { writeBytes(png()) }
+        val original = source.readBytes()
+        val opened = repository.open(day)
+        val image = repository.importImage(opened.session) { source.inputStream() }
+        repository.save(opened.session, listOf(DiaryBlock(text = "前文"), DiaryBlock(imageName = image), DiaryBlock(text = "后文")), 1)
+        source.delete()
+        database.close(); reopen()
+        val restored = repository.open(day)
+        assertEquals(listOf("前文", "", "后文"), restored.blocks.map { it.text })
+        assertArrayEquals(original, repository.images.file(restored.blocks[1].imageName!!).readBytes())
+    }
+
+    @Test fun failedImportDoesNotBreakCommittedDiaryOrLeavePartialFiles() = runBlocking {
+        val opened = repository.open(day)
+        repository.save(opened.session, listOf(DiaryBlock(text = "原记录")), 1)
+        assertThrows(IOException::class.java) {
+            runBlocking { repository.importImage(opened.session) { object : java.io.InputStream() {
+                override fun read(): Int = throw IOException("模拟存储写入失败")
+            } } }
+        }
+        assertEquals("原记录", repository.open(day).blocks.single().text)
+        assertTrue(File(directory, "images").listFiles()!!.isEmpty())
+    }
+
+    @Test fun invalidFileIsRejectedWithoutAnImageReference() = runBlocking {
+        val opened = repository.open(day)
+        assertThrows(IOException::class.java) {
+            runBlocking { repository.importImage(opened.session) { ByteArrayInputStream("not an image".toByteArray()) } }
+        }
+        assertTrue(repository.summaries.first().isEmpty())
+    }
+
+    @Test fun failedTransactionKeepsThePreviousImageUntilRemovalIsCommitted() = runBlocking {
+        val opened = repository.open(day)
+        val image = repository.importImage(opened.session) { ByteArrayInputStream(png()) }
+        val imageBlock = DiaryBlock(imageName = image)
+        repository.save(opened.session, listOf(imageBlock), 1)
+        assertTrue(repository.summaries.first().single().hasImages)
+        val trigger = database.openHelper.writableDatabase
+        trigger.execSQL("CREATE TRIGGER fail_save BEFORE UPDATE ON diaries BEGIN SELECT RAISE(ABORT, 'simulated full storage'); END")
+        var failed = false
+        try { repository.save(opened.session, listOf(DiaryBlock(text = "移除了图片")), 2) }
+        catch (_: Exception) { failed = true }
+        assertTrue(failed)
+        assertTrue(repository.images.file(image).isFile)
+        assertEquals(image, database.diaryDao().blocks(day.toString()).single().imageName)
+        trigger.execSQL("DROP TRIGGER fail_save")
+        repository.save(opened.session, listOf(DiaryBlock(text = "移除了图片")), 2)
+        assertFalse(repository.images.file(image).exists())
+    }
+
+    @Test fun deleteInvalidatesQueuedSavesAndOnlyCleansItsOwnImages() = runBlocking {
+        val first = repository.open(day)
+        val image = repository.importImage(first.session) { ByteArrayInputStream(png()) }
+        repository.save(first.session, listOf(DiaryBlock(imageName = image)), 1)
+        val second = repository.open(day.minusDays(1))
+        val otherImage = repository.importImage(second.session) { ByteArrayInputStream(png()) }
+        repository.save(second.session, listOf(DiaryBlock(imageName = otherImage)), 1)
+        repository.delete(first.session)
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { repository.save(first.session, listOf(DiaryBlock(text = "迟到保存")), 2) }
+        }
+        assertFalse(repository.images.file(image).exists())
+        assertTrue(repository.images.file(otherImage).isFile)
+        assertFalse(repository.open(day).exists)
+    }
+
+    @Test fun interruptedImportIsReclaimedAfterRestartWithoutLosingCommittedImages() = runBlocking {
+        val opened = repository.open(day)
+        val committed = repository.importImage(opened.session) { ByteArrayInputStream(png()) }
+        repository.save(opened.session, listOf(DiaryBlock(imageName = committed)), 1)
+        val uncommitted = repository.importImage(opened.session) { ByteArrayInputStream(png()) }
+        assertTrue(repository.images.file(uncommitted).exists())
+        database.close(); reopen()
+        repository.open(day)
+        assertTrue(repository.images.file(committed).exists())
+        assertFalse(repository.images.file(uncommitted).exists())
+    }
+
+    private fun png(): ByteArray {
+        val bitmap = Bitmap.createBitmap(24, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.GREEN) }
+        return ByteArrayOutputStream().use { stream ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+            bitmap.recycle()
+            stream.toByteArray()
+        }
+    }
+}

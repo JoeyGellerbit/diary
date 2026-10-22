@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -33,7 +35,24 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            val testHome = rootProject.file(".local/test-home")
+            val testTemp = rootProject.file(".local/test-tmp")
+            it.doFirst { testHome.mkdirs(); testTemp.mkdirs() }
+            it.systemProperty("user.home", testHome.absolutePath)
+            it.systemProperty("java.io.tmpdir", testTemp.absolutePath)
+            it.systemProperty("diary.test.root", rootProject.file(".local/db-tests").absolutePath)
+            it.systemProperty("maven.repo.local", rootProject.file(".local/robolectric-cache").absolutePath)
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            System.getenv("HTTPS_PROXY")?.let { proxy ->
+                val uri = URI(proxy)
+                it.systemProperty("robolectric.dependency.proxy.host", uri.host)
+                it.systemProperty("robolectric.dependency.proxy.port", uri.port)
+            }
+        }
+    }
 }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }

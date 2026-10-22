@@ -1,0 +1,250 @@
+package com.localdiary.app.ui
+
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.localdiary.app.data.DiaryBlock
+import com.localdiary.app.data.DiaryGateway
+import com.localdiary.app.data.EditSession
+import java.io.InputStream
+import java.time.LocalDate
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+data class EditableBlock(
+    val id: String = UUID.randomUUID().toString(),
+    val value: TextFieldValue = TextFieldValue(),
+    val imageName: String? = null,
+) {
+    fun stored() = DiaryBlock(id, value.text, imageName)
+}
+
+data class EditorState(
+    val session: EditSession,
+    val blocks: List<EditableBlock>,
+    val revision: Long,
+    val savedRevision: Long,
+    val exists: Boolean,
+    val editing: Boolean,
+    val saveFailed: Boolean = false,
+    val imageBusy: Boolean = false,
+    val closing: Boolean = false,
+    val focusId: String? = null,
+)
+
+class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
+    val summaries = repository.summaries.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val _editor = MutableStateFlow<EditorState?>(null)
+    val editor = _editor.asStateFlow()
+    val loading = MutableStateFlow(false)
+    val notice = MutableStateFlow<String?>(null)
+    private val saves = Channel<Unit>(Channel.CONFLATED)
+    private val saveMutex = Mutex()
+    private var importJob: Job? = null
+    private var insertionAnchor: Pair<String, Int>? = null
+    private var activeTextId: String? = null
+
+    init {
+        viewModelScope.launch {
+            for (ignored in saves) {
+                delay(300)
+                flush()
+            }
+        }
+    }
+
+    fun open(day: LocalDate) {
+        if (loading.value || _editor.value != null) return
+        loading.value = true
+        viewModelScope.launch {
+            try {
+                val opened = repository.open(day)
+                val blocks = editable(opened.blocks)
+                _editor.value = EditorState(opened.session, blocks, opened.revision, opened.revision,
+                    opened.exists, !opened.exists, focusId = if (opened.exists) null else blocks.first().id)
+                activeTextId = null
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                notice.value = "日记暂时无法打开，请检查手机存储空间后重试。"
+            } finally { loading.value = false }
+        }
+    }
+
+    fun edit() {
+        _editor.value?.let { current ->
+            _editor.value = current.copy(editing = true, focusId = current.blocks.lastOrNull { it.imageName == null }?.id)
+        }
+    }
+
+    fun focused(id: String) { activeTextId = id }
+
+    fun changeText(id: String, value: TextFieldValue) {
+        val current = _editor.value ?: return
+        if (!current.editing || current.closing) return
+        val old = current.blocks.firstOrNull { it.id == id && it.imageName == null } ?: return
+        val changed = old.value.text != value.text
+        _editor.value = current.copy(
+            blocks = current.blocks.map { if (it.id == id) it.copy(value = value) else it },
+            revision = current.revision + if (changed) 1 else 0,
+            saveFailed = if (changed) false else current.saveFailed,
+        )
+        if (changed) saves.trySend(Unit)
+    }
+
+    suspend fun flush(): Boolean = saveMutex.withLock {
+        while (true) {
+            val snapshot = _editor.value ?: return@withLock true
+            if (snapshot.savedRevision >= snapshot.revision) return@withLock true
+            try {
+                val result = repository.save(snapshot.session, snapshot.blocks.map { it.stored() }, snapshot.revision)
+                val latest = _editor.value
+                if (latest?.session != snapshot.session) return@withLock true
+                _editor.value = latest.copy(savedRevision = result.revision, exists = result.exists, saveFailed = false)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                _editor.value?.takeIf { it.session == snapshot.session }?.let { _editor.value = it.copy(saveFailed = true) }
+                return@withLock false
+            }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        false
+    }
+
+    fun saveInBackground() { viewModelScope.launch { flush() } }
+
+    fun retry() {
+        _editor.value?.let { _editor.value = it.copy(saveFailed = false) }
+        saveInBackground()
+    }
+
+    fun finishEditing() {
+        val current = _editor.value ?: return
+        if (current.closing || current.imageBusy) return
+        _editor.value = current.copy(closing = true)
+        viewModelScope.launch {
+            val success = flush()
+            _editor.value?.let { _editor.value = it.copy(closing = false, editing = if (success) false else it.editing) }
+        }
+    }
+
+    fun back() {
+        val current = _editor.value ?: return
+        if (current.closing) return
+        _editor.value = current.copy(closing = true)
+        viewModelScope.launch {
+            importJob?.join()
+            if (!flush()) {
+                _editor.value?.let { _editor.value = it.copy(closing = false) }
+                return@launch
+            }
+            saveMutex.withLock {
+                try {
+                    repository.close(current.session)
+                    _editor.value = null
+                    insertionAnchor = null
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    _editor.value?.let { _editor.value = it.copy(closing = false) }
+                    notice.value = "暂时无法结束编辑，请重试。"
+                }
+            }
+        }
+    }
+
+    fun prepareImport(launchPicker: () -> Unit) {
+        val current = _editor.value ?: return
+        if (current.closing || current.imageBusy) return
+        insertionAnchor = current.blocks.firstOrNull { it.id == activeTextId }?.let { it.id to it.value.selection.max }
+        viewModelScope.launch { if (flush()) launchPicker() }
+    }
+
+    fun cancelImport() { insertionAnchor = null }
+
+    fun importImage(openSource: () -> InputStream) {
+        val current = _editor.value ?: return
+        if (current.imageBusy || current.closing) return
+        val anchor = insertionAnchor
+        insertionAnchor = null
+        _editor.value = current.copy(imageBusy = true)
+        importJob = viewModelScope.launch {
+            try {
+                val imageName = repository.importImage(current.session, openSource)
+                val latest = _editor.value?.takeIf { it.session == current.session } ?: return@launch
+                val index = latest.blocks.indexOfFirst { it.id == anchor?.first && it.imageName == null }
+                val result = latest.blocks.toMutableList()
+                val trailing: EditableBlock
+                if (index >= 0) {
+                    val text = result[index]
+                    val offset = anchor!!.second.coerceIn(0, text.value.text.length)
+                    trailing = EditableBlock(value = TextFieldValue(text.value.text.substring(offset)))
+                    result[index] = text.copy(value = TextFieldValue(text.value.text.substring(0, offset)))
+                    result.addAll(index + 1, listOf(EditableBlock(imageName = imageName), trailing))
+                } else {
+                    trailing = EditableBlock()
+                    result.addAll(listOf(EditableBlock(imageName = imageName), trailing))
+                }
+                _editor.value = latest.copy(blocks = result, revision = latest.revision + 1,
+                    imageBusy = false, saveFailed = false, focusId = trailing.id)
+                activeTextId = trailing.id
+                flush()
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                _editor.value?.takeIf { it.session == current.session }?.let { _editor.value = it.copy(imageBusy = false) }
+                notice.value = "图片导入失败。请选择可读取的 JPEG、PNG 或静态 WebP，并检查手机可用空间。"
+            }
+        }
+    }
+
+    fun removeImage(id: String) {
+        val current = _editor.value ?: return
+        if (current.closing || current.imageBusy) return
+        val blocks = editable(current.blocks.filterNot { it.id == id }.map { it.stored() })
+        _editor.value = current.copy(blocks = blocks, revision = current.revision + 1, saveFailed = false)
+        saves.trySend(Unit)
+    }
+
+    fun delete() {
+        val current = _editor.value ?: return
+        if (current.closing) return
+        _editor.value = current.copy(closing = true)
+        viewModelScope.launch {
+            importJob?.join()
+            saveMutex.withLock {
+                try {
+                    repository.delete(current.session)
+                    _editor.value = null
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    _editor.value?.let { _editor.value = it.copy(closing = false) }
+                    notice.value = "删除失败，原日记已保留，请重试。"
+                }
+            }
+        }
+    }
+
+    private fun editable(blocks: List<DiaryBlock>): List<EditableBlock> {
+        val result = mutableListOf<EditableBlock>()
+        blocks.forEach { block ->
+            if (block.imageName != null) {
+                if (result.isEmpty() || result.last().imageName != null) result += EditableBlock()
+                result += EditableBlock(block.id, imageName = block.imageName)
+            } else if (result.lastOrNull()?.imageName == null && result.isNotEmpty()) {
+                val previous = result.removeAt(result.lastIndex)
+                result += previous.copy(value = TextFieldValue(previous.value.text + block.text, TextRange(previous.value.text.length)))
+            } else result += EditableBlock(block.id, TextFieldValue(block.text))
+        }
+        if (result.isEmpty() || result.last().imageName != null) result += EditableBlock()
+        return result
+    }
+}

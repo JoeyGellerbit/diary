@@ -1,0 +1,122 @@
+package com.localdiary.app.ui
+
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import com.localdiary.app.data.*
+import java.io.InputStream
+import java.io.IOException
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DiaryViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+    private lateinit var gateway: FakeDiary
+    private lateinit var viewModel: DiaryViewModel
+    private val day = LocalDate.of(2026, 10, 22)
+
+    @Before fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        gateway = FakeDiary()
+        viewModel = DiaryViewModel(gateway)
+    }
+    @After fun tearDown() { Dispatchers.resetMain() }
+
+    @Test fun delayedEarlierSaveNeverConfirmsOrOverwritesLaterText() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val id = viewModel.editor.value!!.blocks.single().id
+        gateway.saveDelay = 600
+        viewModel.changeText(id, TextFieldValue("甲"))
+        advanceTimeBy(301); runCurrent()
+        viewModel.changeText(id, TextFieldValue("乙"))
+        advanceTimeBy(601); runCurrent()
+        assertTrue(viewModel.editor.value!!.revision > viewModel.editor.value!!.savedRevision)
+        advanceUntilIdle()
+        assertEquals("乙", gateway.blocks.single().text)
+        assertEquals(viewModel.editor.value!!.revision, viewModel.editor.value!!.savedRevision)
+    }
+
+    @Test fun immediateBackFlushesAndSaveFailureKeepsTheEditorOpen() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val id = viewModel.editor.value!!.blocks.single().id
+        gateway.failSave = true
+        viewModel.changeText(id, TextFieldValue("没有丢失的输入"))
+        viewModel.back(); advanceUntilIdle()
+        assertEquals("没有丢失的输入", viewModel.editor.value!!.blocks.single().value.text)
+        assertTrue(viewModel.editor.value!!.saveFailed)
+        assertFalse(gateway.closed)
+        gateway.failSave = false
+        viewModel.back(); advanceUntilIdle()
+        assertNull(viewModel.editor.value)
+        assertEquals("没有丢失的输入", gateway.blocks.single().text)
+        assertTrue(gateway.closed)
+    }
+
+    @Test fun selectionAndCompositionUpdatesDoNotStartAnotherSave() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val id = viewModel.editor.value!!.blocks.single().id
+        viewModel.changeText(id, TextFieldValue("中文", TextRange(2), TextRange(0, 2)))
+        advanceUntilIdle()
+        val count = gateway.saveCount
+        viewModel.changeText(id, TextFieldValue("中文", TextRange(1), TextRange(0, 2)))
+        advanceUntilIdle()
+        assertEquals(count, gateway.saveCount)
+        assertEquals(TextRange(0, 2), viewModel.editor.value!!.blocks.single().value.composition)
+        assertEquals(TextRange(1), viewModel.editor.value!!.blocks.single().value.selection)
+    }
+
+    @Test fun cursorImageInsertionPreservesBothTextHalvesAndSupportsContinuedTyping() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val id = viewModel.editor.value!!.blocks.single().id
+        viewModel.changeText(id, TextFieldValue("上午散步下午读书", TextRange(4)))
+        viewModel.focused(id)
+        var pickerOpened = false
+        viewModel.prepareImport { pickerOpened = true }; advanceUntilIdle()
+        assertTrue(pickerOpened)
+        viewModel.importImage { error("fake gateway does not open the source") }; advanceUntilIdle()
+        assertEquals(listOf("上午散步", "", "下午读书"), gateway.blocks.map { it.text })
+        assertEquals("fake-image", gateway.blocks[1].imageName)
+        val trailing = viewModel.editor.value!!.blocks.last().id
+        viewModel.changeText(trailing, TextFieldValue("下午读书，天气很好。")); advanceUntilIdle()
+        assertEquals("下午读书，天气很好。", gateway.blocks.last().text)
+    }
+
+    @Test fun deleteDoesNotLetAnAlreadyScheduledAutosaveRecreateTheEntry() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val id = viewModel.editor.value!!.blocks.single().id
+        viewModel.changeText(id, TextFieldValue("待保存"))
+        viewModel.delete(); advanceUntilIdle()
+        assertTrue(gateway.deleted)
+        assertTrue(gateway.blocks.isEmpty())
+        assertNull(viewModel.editor.value)
+    }
+
+    private class FakeDiary : DiaryGateway {
+        override val summaries = MutableStateFlow(emptyList<DiarySummary>())
+        var blocks = emptyList<DiaryBlock>()
+        var saveDelay = 0L
+        var failSave = false
+        var saveCount = 0
+        var closed = false
+        var deleted = false
+        override suspend fun open(day: LocalDate) = OpenedDiary(EditSession(day), blocks, 0, false)
+        override suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long): SaveResult {
+            delay(saveDelay)
+            if (failSave) throw IOException("模拟磁盘满")
+            check(!deleted)
+            this.blocks = blocks; saveCount++
+            return SaveResult(revision, true)
+        }
+        override suspend fun close(session: EditSession) { closed = true }
+        override suspend fun delete(session: EditSession) { deleted = true; blocks = emptyList() }
+        override suspend fun importImage(session: EditSession, openSource: () -> InputStream) = "fake-image"
+    }
+}
