@@ -1,6 +1,6 @@
 ## 1. 工程与版本基线
 
-- [ ] 1.1 核对目标手机系统版本和开发机 JDK、Android SDK，固定支持 API 26 的稳定工具链及依赖版本；以版本记录和 Gradle 配置验证基线一致。
+- [x] 1.1 核对目标手机系统版本和开发机 JDK、Android SDK，固定支持 API 26 的稳定工具链及依赖版本；以版本记录和 Gradle 配置验证基线一致。
 - [ ] 1.2 建立单模块 Kotlin、Compose、Material 3、ViewModel 与 Room 工程及最小页面导航；通过 `gradlew.bat assembleDebug` 和启动到中文首页验证。
 - [ ] 1.3 沿用 Git 规划基线，完善忽略规则并约定分阶段提交，跟踪必要构建配置和后续 Room schema；通过 `git status`、`git check-ignore` 确认构建产物、本机配置、用户数据和签名秘密不入库。
 

@@ -1,0 +1,9 @@
+$diaryWorkspace = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$diaryLocalJdk = Get-ChildItem -LiteralPath (Join-Path $diaryWorkspace '.local/jdk') -Directory -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($diaryLocalJdk) { $env:JAVA_HOME = $diaryLocalJdk.FullName }
+$diaryLocalSdk = Join-Path $diaryWorkspace '.local/android-sdk'
+if (Test-Path -LiteralPath $diaryLocalSdk) { $env:ANDROID_HOME = $diaryLocalSdk }
+$env:GRADLE_USER_HOME = Join-Path $diaryWorkspace '.local/gradle-home'
+$env:ANDROID_USER_HOME = Join-Path $diaryWorkspace '.local/android-user'
+$env:ANDROID_AVD_HOME = Join-Path $diaryWorkspace '.local/avd'
+$env:PATH = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:ANDROID_HOME\emulator;$env:PATH"
