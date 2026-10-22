@@ -1,0 +1,19 @@
+
+schema: spec-driven
+
+context: |
+  Write OpenSpec artifacts in Chinese.
+
+rules:
+  specs:
+    - Focus on observable behavior and verifiable acceptance criteria.
+    - Avoid implementation details unless they are part of the required behavior.
+
+  design:
+    - Focus on significant architectural decisions and their rationale.
+    - Avoid unnecessary low-level implementation details.
+    - Keep the design concise and proportional to the change.
+
+  tasks:
+    - Keep tasks concise and outcome-oriented.
+    - Leave routine implementation details to the coding agent.
