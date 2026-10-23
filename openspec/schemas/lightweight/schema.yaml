@@ -1,0 +1,51 @@
+name: lightweight
+version: 1
+description: 供 AI 自主开发的轻量需求工作流：proposal → specs → tasks
+artifacts:
+  - id: proposal
+    generates: proposal.md
+    description: 供用户审查的简要变更目标、原因、主要内容和范围
+    template: proposal.md
+    instruction: |
+      阅读与本次需求相关的主规格和现有实现，简要说明本次变更。
+      保留模板中的 Why 和 What Changes 结构标题，正文使用中文。
+      范围中点明受影响或新增的能力，便于后续编写差量规格。
+      遵循项目 proposal 规则，不展开验收场景或技术实现。
+    requires: []
+  - id: specs
+    generates: specs/**/*.md
+    description: 供用户审查的功能行为、关键约束和验收标准
+    template: specs/spec.md
+    instruction: |
+      根据 Proposal 为涉及的能力编写差量规格，路径为 specs/<能力路径>/spec.md。
+      修改既有能力时先阅读其主规格并沿用能力路径和未更名的需求名称；只写本次涉及的需求。
+      按实际变化选用 ADDED、MODIFIED、REMOVED、RENAMED Requirements 章节，省略无关章节。
+      新增或修改需求使用 ### Requirement: 中文名称，正文含 SHALL 或 MUST，
+      并至少有一个 #### Scenario: 中文名称及 WHEN/THEN 描述，体现可验证的验收结果。
+      修改需求时提供完整需求块，保留仍有效的场景，避免同步时误删已有行为。
+      删除需求使用 REMOVED Requirements 和原需求标题；仅在相关时说明原因与替代方式。
+      重命名使用 RENAMED Requirements 下的 - FROM: 与 - TO:，两者均引用完整 Requirement 标题。
+      遵循项目 specs 规则；场景数量以表达真实需求为准，不为全面性扩展需求。
+    requires:
+      - proposal
+  - id: tasks
+    generates: tasks.md
+    description: 供 Codex 执行、验证和恢复进度的主要任务清单
+    template: tasks.md
+    instruction: |
+      阅读 Proposal 和全部差量 Specs，按依赖顺序列出主要实施结果和必要验证。
+      遵循项目 tasks 规则，按实际范围增删模板占位任务，不另写技术设计。
+      每项任务使用 - [ ] 1.1 描述 格式，完成后改为 - [x]，保持编号稳定。
+      每项写明可验证的结果或验证方式；只在检查跨任务行为时另列综合验证任务。
+      核对任务覆盖全部需求，生成后让用户主要审查 Proposal 和 Specs，等待确认后 Apply。
+    requires:
+      - specs
+apply:
+  requires:
+    - tasks
+  tracks: tasks.md
+  instruction: |
+    依据已确认的 Specs 和当前 Tasks，自主分析相关代码、选择技术方案并实施。
+    从未完成的任务继续；完成实现和必要验证后立即更新复选框，不将部分完成标为完成。
+    只在重大产品歧义、范围变化或无法自主解决的阻塞处请求用户输入。
+    全部完成后交付实际功能和验证结果，待用户验收后再使用 Archive。

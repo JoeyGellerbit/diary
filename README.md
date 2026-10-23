@@ -18,6 +18,19 @@
 
 所有开发工具和缓存集中在被 Git 忽略的 `.local/`，不属于 APK 运行依赖。功能通过必要验证后分别提交 Git，不自动 push。
 
+## 需求与开发流程
+
+新变更默认使用 `openspec/config.yaml` 指定的 `lightweight` Schema，依赖顺序为 `proposal → specs → tasks`，不生成 `design.md`。Schema 和三个模板位于 `openspec/schemas/lightweight/`。
+
+1. 使用 `$openspec-propose <需求描述>` 创建 Change 并生成三类文档。用户主要审查 Proposal 的目标与范围，以及 Specs 的功能行为、约束和验收标准。
+2. 确认后使用 `$openspec-apply-change <变更名>`。Codex 自主确定技术方案、实现并完成必要验证，持续勾选 Tasks；常规功能以 3～5 项主要任务为宜。
+3. 中断后再次使用同一 Apply 命令，按 `tasks.md` 中未完成的任务继续。完成后交付实际功能，由用户验收。
+4. 验收后使用 `$openspec-archive-change <变更名>`，沿用原有任务检查、规格同步和归档流程。单独同步规格仍可使用 `$openspec-sync-specs <变更名>`。
+
+文档正文和审查说明使用中文；OpenSpec 解析所需的英文结构标题及 `SHALL/MUST`、`WHEN/THEN` 等标记保留。Tasks 供 Codex 执行和跟踪，无需用户逐项审查技术细节。已有变更继续使用各自 `.openspec.yaml` 指定的 Schema，历史归档保持原样。
+
+可用 `openspec schema validate lightweight` 校验工作流，`openspec status --change <变更名>` 查看文档状态，`openspec instructions apply --change <变更名> --json` 查看任务进度，`openspec validate --all --strict` 检查规格。`openspec new change <变更名>` 仅创建 Change 骨架；文档由上述 Propose 工作流按 Schema 生成。
+
 ## 发布签名
 
 在本机首次运行 `scripts/create-release-key.ps1` 创建个人签名，再运行 `gradlew.bat assembleRelease`。脚本拒绝覆盖已有密钥。构建说明中的本机工具环境需要提前加载。

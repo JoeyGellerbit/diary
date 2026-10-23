@@ -1,19 +1,51 @@
 
-schema: spec-driven
+schema: lightweight
 
 context: |
-  Write OpenSpec artifacts in Chinese.
+  所有文档正文、需求名称、场景描述和面向用户的说明使用简体中文。
+  保留 OpenSpec 解析所需的英文结构标题、SHALL/MUST、WHEN/THEN 等标记。
+  遵守项目 AGENTS.md，以当前代码和已有主规格为事实依据，不擅自扩展需求。
+  新变更使用 lightweight：只生成 proposal、specs、tasks，不生成 design.md 或替代设计文档。
+  已有变更沿用自身 .openspec.yaml 中的 Schema，不迁移或改写历史文件。
+  用户主要审查 Proposal 和 Specs；确认后通过原 Apply 工作流实施。
+  Tasks 供 Codex 执行和恢复进度，不要求用户逐项审查技术细节。
+  实现并验证完成后交付实际功能，由用户验收后再调用 Archive 归档和同步规格。
 
 rules:
-  specs:
-    - Focus on observable behavior and verifiable acceptance criteria.
-    - Avoid implementation details unless they are part of the required behavior.
+  proposal:
+    - 简要说明目标、原因、主要变化和范围；避免重复 Specs。
+    - 不包含具体技术方案、代码结构或逐步实施说明。
 
+  specs:
+    - 聚焦用户要求的功能行为、关键约束和可验证的验收标准。
+    - 只保留直接相关的业务规则和必要边界，不罗列推测性场景或低价值边界情况。
+    - 不包含技术实现细节，除非该细节本身就是用户要求的行为或约束。
+    - 不擅自扩展范围；影响产品行为、范围或验收标准的重大歧义须向用户确认。
+    - 使用简洁清晰的中文，使不熟悉技术实现的用户也能审查。
+
+  # 保留旧 spec-driven 变更的有效规则；lightweight 不包含 design 文档。
   design:
     - Focus on significant architectural decisions and their rationale.
     - Avoid unnecessary low-level implementation details.
     - Keep the design concise and proportional to the change.
 
   tasks:
-    - Keep tasks concise and outcome-oriented.
-    - Leave routine implementation details to the coding agent.
+    - 仅列主要实施任务和必要验证任务，覆盖 Specs 的全部要求；可引用需求名称以便核对。
+    - 常规功能尽量保持 3～5 项，复杂任务按实际需要增加；不为凑数拆分或合并任务。
+    - 每项任务描述可验证的完成结果，不细化为逐文件、逐函数或逐变量操作。
+    - 技术方案、代码结构和具体实施步骤由 Codex 在 Apply 阶段自主决定。
+    - 使用编号复选框跟踪完成状态，恢复执行时保留已有勾选，仅在实现及必要验证完成后勾选。
+
+operations:
+  apply:
+    guidance:
+      - 用户确认 Proposal 和 Specs 后进入实施；明确要求 Apply 即表示同意按这些需求实施。
+      - 读取当前 Specs、Tasks 和相关代码，自主确定技术方案并完成实现，不另建技术设计文档。
+      - 按 AGENTS.md 选择与风险匹配的必要验证；常规技术决策自主处理，重大产品歧义或范围变化才向用户确认。
+      - 持续更新 tasks.md 的复选框；中断后通过原 Apply 命令从未完成任务恢复。
+      - 完成后说明实际功能与验证结果，交付用户验收；任务全部勾选不等于用户已验收，不自动归档。
+  archive:
+    guidance:
+      - 用户验收实际功能后再归档；对话中已有明确验收记录时无需重复确认验收。
+      - 沿用原有文档检查、任务完成检查和差量规格同步流程，核对同步结果后归档。
+      - 保留变更元数据、原文档和任务完成状态，不改写无关主规格或历史归档。
