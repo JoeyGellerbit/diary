@@ -6,7 +6,19 @@ $diaryBuildTools = Join-Path $env:ANDROID_HOME 'build-tools/35.0.0'
 $diaryPermissions = & (Join-Path $diaryBuildTools 'aapt2.exe') dump permissions $diaryApk
 if ($LASTEXITCODE -ne 0) { throw '无法读取 APK 权限' }
 if (($diaryPermissions -join "`n") -match 'android\.permission\.INTERNET') { throw 'APK 含有 INTERNET 权限' }
-if (($diaryPermissions -join "`n") -match 'android\.permission\.(READ_MEDIA_|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE)') { throw 'APK 含有广泛媒体或存储权限' }
+$diaryAllowedPermissions = @('android.permission.READ_EXTERNAL_STORAGE', 'android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VISUAL_USER_SELECTED')
+$diaryAndroidPermissions = [regex]::Matches(($diaryPermissions -join "`n"), "uses-permission: name='(android\.permission\.[^']+)'") | ForEach-Object { $_.Groups[1].Value }
+foreach ($permission in $diaryAndroidPermissions) {
+    if ($permission -notin $diaryAllowedPermissions) { throw "APK 含有本功能不需要的系统权限: $permission" }
+}
+if ($diaryAndroidPermissions.Count -gt 0) {
+    foreach ($permission in $diaryAllowedPermissions) {
+        if ($permission -notin $diaryAndroidPermissions) { throw "APK 缺少相册兼容权限: $permission" }
+    }
+    if (($diaryPermissions -join "`n") -notmatch "uses-permission: name='android\.permission\.READ_EXTERNAL_STORAGE' maxSdkVersion='32'") {
+        throw '旧版存储读取权限未限定到 API 32'
+    }
+}
 $diaryManifest = & (Join-Path $diaryBuildTools 'aapt2.exe') dump xmltree $diaryApk --file AndroidManifest.xml
 if ($LASTEXITCODE -ne 0) { throw '无法读取 APK 清单' }
 if (($diaryManifest -join "`n") -notmatch ':allowBackup\([^\r\n]*\)=false') { throw 'APK 未禁用系统备份' }

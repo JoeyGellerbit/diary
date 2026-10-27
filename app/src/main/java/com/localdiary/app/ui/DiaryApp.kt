@@ -1,10 +1,7 @@
 package com.localdiary.app.ui
 
-import android.content.Intent
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -102,11 +99,11 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     var preview by rememberSaveable { mutableStateOf<String?>(null) }
     var removeId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val uri = if (result.resultCode == android.app.Activity.RESULT_OK) result.data?.data else null
-        if (uri == null) viewModel.cancelImport()
-        else viewModel.importImage { context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取图片") }
-    }
+    val selectPhoto = rememberPhotoSelection(
+        onSelected = { uri -> viewModel.importImage { context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取图片") } },
+        onCancel = viewModel::cancelImport,
+        onError = { viewModel.notice.value = it },
+    )
 
     BackHandler(enabled = editor != null) { viewModel.back() }
 
@@ -115,13 +112,7 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     } else {
         Editor(editor!!, images, viewModel, onImage = { preview = it }, removeImage = { removeId = it },
             delete = { confirmDelete = true }, addImage = {
-                viewModel.prepareImport {
-                    picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "image/*"
-                        putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-                    })
-                }
+                viewModel.prepareImport(selectPhoto)
             })
     }
 

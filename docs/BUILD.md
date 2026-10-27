@@ -39,9 +39,11 @@
 .\scripts\verify-apk.ps1 -ApkPath .\app\build\outputs\apk\release\app-release.apk
 ```
 
-应用标识固定为 `com.localdiary.app`。升级时提高 `app/build.gradle.kts` 中的 `versionCode`，沿用版本名规则及同一签名；可用 `-PdiaryVersionCode=2` 临时构建升级验证包。手机上直接打开新 APK 覆盖安装，无需卸载。不要通过卸载或清除数据解决升级问题，这会删除日记。调试包标识带 `.debug`，与正式包数据隔离。
+应用标识固定为 `com.localdiary.app`。当前默认版本为 `1.1.0`、versionCode `3`，可覆盖首版及此前用于升级验证的 versionCode `2`。后续升级时提高 `app/build.gradle.kts` 中的 `versionCode`，沿用版本名规则及同一签名；可用 `-PdiaryVersionCode=4` 临时构建更高版本的升级验证包。手机上直接打开新 APK 覆盖安装，无需卸载。不要通过卸载或清除数据解决升级问题，这会删除日记。调试包标识带 `.debug`，与正式包数据隔离。
 
 构建缓存下载完成后可加 `--offline`。运行、安装和使用应用不需要 Google 服务。表情使用系统字体；清单关闭默认可下载字体初始化器，依据见 [Emoji2 官方说明](https://developer.android.com/develop/ui/views/text-and-emoji/emoji2)。旧系统可能显示不了较新的表情，但保存的 Unicode 文字不变。
+
+图片选择优先使用系统照片选择器，并通过本地内容限定排除云端图片；无该能力时使用授权后的 App 内相册。兼容路径在 API 26～32 使用 `READ_EXTERNAL_STORAGE`（声明限定到 API 32），API 33 以上使用 `READ_MEDIA_IMAGES`，API 34 以上同时处理 `READ_MEDIA_VISUAL_USER_SELECTED`。只请求图片读取，不声明视频、写入、全盘管理或 INTERNET 权限。发布检查脚本允许并核对这组三项相册权限，也可继续校验未声明相册权限的历史首版 APK。
 
 ## 验证
 

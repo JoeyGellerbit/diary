@@ -4,9 +4,13 @@
 
 首版不提供备份恢复和应用锁。卸载、清除应用数据或设备损坏可能使日记永久丢失；请使用手机锁屏保护本机内容。
 
+插入图片优先使用手机系统的照片与相册选择界面，仅授权所选图片。手机不具备该能力时，申请相册读取权限并在 App 内选图；授权后可浏览照片和相册。每次插入一张 JPEG、PNG 或静态 WebP，导入后保存独立副本，原图删除或相册权限撤销不影响已保存图片。
+
 ## 源码与构建
 
 - `app/src/main/`：发布应用代码与资源。
+- `app/src/main/java/com/localdiary/app/images/PhotoSelection.kt`：系统选图约束、版本权限和本地图库读取。
+- `app/src/main/java/com/localdiary/app/ui/PhotoSelection.kt`：选图入口及兼容相册界面。
 - `app/src/test/`：数据持久化和自动保存回归测试。
 - `app/src/androidTest/`：安卓界面、重建和代表数据集验收。
 - `app/schemas/`：数据库 schema，后续升级必须保留数据，不使用破坏性迁移。
@@ -14,6 +18,7 @@
 - `openspec/changes/archive/2026-10-22-first-usable-android-diary/`：首版规划、设计与已完成任务的归档记录。
 - [构建说明](docs/BUILD.md)：固定工具版本与本地构建方法。
 - [验收记录](docs/VALIDATION.md)：自动测试、模拟器证据及用户手机验收确认。
+- [相册选图验证](docs/PHOTO_PICKER_VALIDATION.md)：本次系统选图、授权相册和真机待验范围。
 - [1.0.0 交付说明](releases/1.0.0/README.md)：APK、哈希与版本对应关系。
 
 所有开发工具和缓存集中在被 Git 忽略的 `.local/`，不属于 APK 运行依赖。功能通过必要验证后分别提交 Git，不自动 push。

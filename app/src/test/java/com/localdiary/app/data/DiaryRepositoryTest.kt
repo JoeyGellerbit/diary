@@ -109,6 +109,26 @@ class DiaryRepositoryTest {
         assertTrue(repository.summaries.first().isEmpty())
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun supportedPhotoFormatsRetainOriginalBytes() = runBlocking {
+        val opened = repository.open(day)
+        val blocks = mutableListOf<DiaryBlock>()
+        for (format in listOf(Bitmap.CompressFormat.JPEG, Bitmap.CompressFormat.PNG, Bitmap.CompressFormat.WEBP)) {
+            val bitmap = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLUE) }
+            val bytes = ByteArrayOutputStream().use { output ->
+                assertTrue(bitmap.compress(format, 95, output))
+                bitmap.recycle()
+                output.toByteArray()
+            }
+            val image = repository.importImage(opened.session) { ByteArrayInputStream(bytes) }
+            blocks += DiaryBlock(imageName = image)
+            repository.save(opened.session, blocks, blocks.size.toLong())
+            assertArrayEquals(bytes, repository.images.file(image).readBytes())
+        }
+        database.close(); reopen()
+        assertEquals(3, repository.open(day).blocks.size)
+    }
+
     @Test fun failedTransactionKeepsThePreviousImageUntilRemovalIsCommitted() = runBlocking {
         val opened = repository.open(day)
         val image = repository.importImage(opened.session) { ByteArrayInputStream(png()) }

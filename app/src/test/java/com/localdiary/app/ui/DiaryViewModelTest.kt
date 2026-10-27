@@ -131,12 +131,34 @@ class DiaryViewModelTest {
         assertEquals("中文\n表情🌿继续", gateway.blocks.single().text)
     }
 
+    @Test fun canceledSelectionAndFailedImportAllowReselectionAtTheNewCursor() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val id = viewModel.editor.value!!.blocks.single().id
+        viewModel.changeText(id, TextFieldValue("前文后文", TextRange(1)))
+        viewModel.focused(id)
+        viewModel.prepareImport {}; advanceUntilIdle()
+        viewModel.cancelImport()
+        assertEquals("前文后文", gateway.blocks.single().text)
+        gateway.failImport = true
+        viewModel.prepareImport {}; advanceUntilIdle()
+        viewModel.importImage { error("unused") }; advanceUntilIdle()
+        assertEquals("前文后文", gateway.blocks.single().text)
+        assertFalse(viewModel.editor.value!!.imageBusy)
+        assertNotNull(viewModel.notice.value)
+        gateway.failImport = false
+        viewModel.changeText(id, TextFieldValue("前文后文", TextRange(2)))
+        viewModel.prepareImport {}; advanceUntilIdle()
+        viewModel.importImage { error("unused") }; advanceUntilIdle()
+        assertEquals(listOf("前文", "", "后文"), gateway.blocks.map { it.text })
+    }
+
     private class FakeDiary : DiaryGateway {
         override val summaries = MutableStateFlow(emptyList<DiarySummary>())
         var blocks = emptyList<DiaryBlock>()
         var saveDelay = 0L
         var failSave = false
         var failDelete = false
+        var failImport = false
         var saveCount = 0
         var closed = false
         var deleted = false
@@ -153,6 +175,9 @@ class DiaryViewModelTest {
             if (failDelete) throw IOException("模拟删除失败")
             deleted = true; blocks = emptyList()
         }
-        override suspend fun importImage(session: EditSession, openSource: () -> InputStream) = "fake-image"
+        override suspend fun importImage(session: EditSession, openSource: () -> InputStream): String {
+            if (failImport) throw IOException("模拟读取失败")
+            return "fake-image"
+        }
     }
 }
