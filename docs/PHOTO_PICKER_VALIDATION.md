@@ -21,6 +21,14 @@
 
 截图已目视检查：系统选择器、API 26 照片网格与相册列表、拒绝授权说明，以及删除原图并撤权后的日记。系统选择器具体外观及可用相册分类由手机系统提供。
 
+## 最终发布包与覆盖升级
+
+最终交付 `releases/1.1.0/diary-1.1.0.apk`，versionCode `3`；包内源码提交为 `44e538bb51f112a624e30e2c2c2fb81028bea984`。SHA-256 为 `9844d501babb070263a81159351bd474e43608b4f509f62fb90d17dc9af2ea1e`，大小 `7,158,744` 字节。签名与历史首版一致，APK 权限、备份资源及 ZIP 对齐检查通过；旧版读取权限限定到 API 32，未声明视频、写入、全盘管理或 INTERNET 权限。
+
+在 API 35 对原有个人签名 versionCode `2` 使用该交付 APK 执行 `adb install -r`，没有卸载或清除数据。升级到 `3` 后，2026-10-22 的原合成记录仍按“Befor”、图片、“e After”的顺序显示且为已保存。随后在最终正式包中创建 `ReleasePhotoCheck` 合成记录，经系统照片选择器导入 JPEG；删除来源文件并强停重开后，文字和图片均正常。两项照片读取运行时权限保持未授权。
+
+最终 APK 的完整元数据、安装方式和哈希见 [1.1.0 交付说明](../releases/1.1.0/README.md)。系统追加授权对话框测试曾因返回键不会关闭该界面而失败，修正为点击可见的“不再选择更多”按钮后通过；未将此前失败当作成功。
+
 ## 可复核证据
 
 原始日志与截图位于被 Git 忽略的项目本机目录，不纳入 APK：
@@ -31,6 +39,9 @@
 - `.local/verification/photo-native-permissions.txt`：系统选图完成后，照片读取权限未获授权的记录。
 - `.local/verification/photo-gallery-grid-api26.png`、`photo-gallery-albums-api26.png`、`photo-gallery-denied-api26.png`：兼容相册与拒绝授权界面。
 - `.local/verification/photo-retained-after-revoke-api26.png`：来源图片删除、相册权限撤销并重新启动后的图文。
+- `.local/verification/photo-partial-gallery-api35.png`、`photo-partial-adjust-api35.png`：部分授权相册和系统追加授权对话框。
+- `.local/verification/photo-upgrade-before-api35.png`、`photo-upgrade-after-api35.png` 及对应版本文本：正式包覆盖升级。
+- `.local/verification/photo-release-retained-after-source-delete-api35.png`、`photo-release-native-permissions.txt`、`photo-picker-final-apk-report.json`：最终正式包导入副本与权限、签名检查。
 
 ## 手机验收
 

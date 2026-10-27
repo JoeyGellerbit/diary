@@ -20,6 +20,7 @@
 - [验收记录](docs/VALIDATION.md)：自动测试、模拟器证据及用户手机验收确认。
 - [相册选图验证](docs/PHOTO_PICKER_VALIDATION.md)：本次系统选图、授权相册和真机待验范围。
 - [1.0.0 交付说明](releases/1.0.0/README.md)：APK、哈希与版本对应关系。
+- [1.1.0 交付说明](releases/1.1.0/README.md)：系统照片选择、授权相册兼容及覆盖升级 APK。
 
 所有开发工具和缓存集中在被 Git 忽略的 `.local/`，不属于 APK 运行依赖。功能通过必要验证后分别提交 Git，不自动 push。
 
