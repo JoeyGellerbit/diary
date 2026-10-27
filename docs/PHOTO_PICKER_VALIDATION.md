@@ -1,6 +1,6 @@
 # 相册选图验证记录
 
-日期：2026-10-27。对应变更 `use-system-photo-picker`；测试使用合成照片和隔离的 `.debug` 包，不读取用户手机日记。荣耀 500 Pro / MagicOS 10 未连接电脑，本版在该手机上的选图外观、操作和覆盖升级仍待用户验收；首版的历史验收不代表本版已验收。
+日期：2026-10-27。对应变更 `use-system-photo-picker`；开发侧使用合成照片及模拟器中的调试、正式包进行测试，不读取用户手机日记。用户于当日明确反馈“验证成功了，归档吧”，据此记录本版用户验收通过；未新增逐项真机日志，开发侧测试证据与用户验收反馈分别记录。
 
 ## 自动检查
 
@@ -43,6 +43,6 @@
 - `.local/verification/photo-upgrade-before-api35.png`、`photo-upgrade-after-api35.png` 及对应版本文本：正式包覆盖升级。
 - `.local/verification/photo-release-retained-after-source-delete-api35.png`、`photo-release-native-permissions.txt`、`photo-picker-final-apk-report.json`：最终正式包导入副本与权限、签名检查。
 
-## 手机验收
+## 用户验收与归档
 
-直接覆盖安装新版 APK，保留已有日记。在飞行模式下检查旧日记，再从文字中间插入本地照片，确认是照片与相册界面、返回后顺序正确；取消选图应保留文字。手机缺少系统照片选择器时，允许相册权限后应出现 App 内相册。用户确认本版体验后再归档 OpenSpec 变更。
+2026-10-27，用户确认本版验证成功并明确请求归档。`use-system-photo-picker` 的 4/4 项任务完成，差量规格已同步到 `openspec/specs/local-image-storage/spec.md`，原文档和元数据完整移至 [变更归档](../openspec/changes/archive/2026-10-27-use-system-photo-picker/)。归档前后四个文件的 SHA-256 一致。
