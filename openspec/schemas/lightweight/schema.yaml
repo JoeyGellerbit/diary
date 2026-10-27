@@ -7,9 +7,22 @@ artifacts:
     description: 供用户审查的简要变更目标、原因、主要内容和范围
     template: proposal.md
     instruction: |
-      阅读与本次需求相关的主规格和现有实现，简要说明本次变更。
+      编写前先盘点和阅读，不把准备过程写入 Proposal：
+      1. 运行 openspec list --specs 列出全部已有能力；不带 --specs 的 list 仅列变更，不能代替能力盘点。
+      2. 对可能相关的能力运行 openspec show "<spec-id>" --type spec --json --no-scenarios，
+         根据用途和需求筛选本次相关能力，包括会约束本次变更的关联能力。
+      3. 对每个相关能力运行 openspec show "<spec-id>" --type spec，完整阅读需求和全部场景，
+         再判断已有覆盖与需变更之处；摘要不能替代完整阅读，无需通读无关规格或整个仓库。
+      上述命令沿用当前选定的规划根；已选注册 store 时保持同一 --store "<id>"。
+      结合现有生成流程对相关代码、测试和配置的检查，区分已实现行为、规格约束与本次新增要求。
+      若需求、现有规格或实现存在会影响范围或验收的冲突，先澄清，不自行改变产品约定。
+
       保留模板中的 Why 和 What Changes 结构标题，正文使用中文。
-      范围中点明受影响或新增的能力，便于后续编写差量规格。
+      范围中简要区分新增、修改的能力并写明准确能力路径，与后续差量文件一一对应；
+      复用既有完整路径，新路径沿用项目层级且新增路径段使用 kebab-case，避免同义重复能力。
+      只把规格层面行为变化列为能力变更，并点明实际存在的不兼容影响。
+      若核实没有规格层面的行为变化，在范围中说明，并在本变更的 .openspec.yaml 中设置 skip_specs: true，
+      保留其他元数据后重查 status；不得为满足模板或校验编造需求。
       遵循项目 proposal 规则，不展开验收场景或技术实现。
     requires: []
   - id: specs
@@ -17,14 +30,23 @@ artifacts:
     description: 供用户审查的功能行为、关键约束和验收标准
     template: specs/spec.md
     instruction: |
-      根据 Proposal 为涉及的能力编写差量规格，路径为 specs/<能力路径>/spec.md。
-      修改既有能力时先阅读其主规格并沿用能力路径和未更名的需求名称；只写本次涉及的需求。
+      读取最新 Proposal，以其能力盘点为依据，为每个需变更的能力编写一份 specs/<能力路径>/spec.md。
+      若尚未盘点或范围已变化，先补做 Proposal 的盘点和筛选；相关主规格未完整阅读或已更新时，
+      先完整阅读其需求和全部场景，再确定差量。用能力清单核对既有路径，沿用未更名的需求名称。
+      核对 Proposal 范围与差量文件双向对应，不漏能力、不引入未请求的行为；缺失时先修正范围理解。
+      status 已将 specs 标为 skipped 时不生成规格；无行为变化时按官方 skip_specs 流程处理。
       按实际变化选用 ADDED、MODIFIED、REMOVED、RENAMED Requirements 章节，省略无关章节。
+      ADDED 用于独立新增需求；改变既有需求行为用 MODIFIED，不能把同一需求另写为新增。
+      仅新增能力在差量开头写 ## Purpose，以一两句中文说明用途（至少 50 个字符以满足严格校验），
+      供归档创建主规格时沿用，避免留下 TBD 占位；已有能力不重复添加 Purpose。
       新增或修改需求使用 ### Requirement: 中文名称，正文含 SHALL 或 MUST，
       并至少有一个 #### Scenario: 中文名称及 WHEN/THEN 描述，体现可验证的验收结果。
-      修改需求时提供完整需求块，保留仍有效的场景，避免同步时误删已有行为。
-      删除需求使用 REMOVED Requirements 和原需求标题；仅在相关时说明原因与替代方式。
+      修改需求以最新主规格的完整需求块（正文和全部场景）为起点，再做本次修改；
+      核对标题匹配，并保留仍有效的内容和场景，不为缩短文档省略同步所需的完整内容。
+      删除需求使用 REMOVED Requirements 和原需求标题，简要给出 Reason 与 Migration；
+      没有迁移或替代方式时如实说明，不虚构迁移工作。
       重命名使用 RENAMED Requirements 下的 - FROM: 与 - TO:，两者均引用完整 Requirement 标题。
+      若同时改变行为，再以新名称提供完整 MODIFIED 块。
       遵循项目 specs 规则；场景数量以表达真实需求为准，不为全面性扩展需求。
     requires:
       - proposal
@@ -34,10 +56,16 @@ artifacts:
     template: tasks.md
     instruction: |
       阅读 Proposal 和全部差量 Specs，按依赖顺序列出主要实施结果和必要验证。
+      列任务前核对是否仍有会改变产品行为、范围、验收标准或主要任务的未决需求问题；
+      需要用户决定的先澄清，不把未经确认的假设固化为任务。常规技术选择仍由 Codex 自主决定。
       遵循项目 tasks 规则，按实际范围增删模板占位任务，不另写技术设计。
       每项任务使用 - [ ] 1.1 描述 格式，完成后改为 - [x]，保持编号稳定。
       每项写明可验证的结果或验证方式；只在检查跨任务行为时另列综合验证任务。
-      核对任务覆盖全部需求，生成后让用户主要审查 Proposal 和 Specs，等待确认后 Apply。
+      交付前核对 Proposal 范围、Specs 需求及验收标准、Tasks 实施与验证的对应关系，
+      确保没有遗漏、矛盾或超出用户要求的工作；skip_specs 变更则直接核对 Proposal 与 Tasks。
+      运行 openspec validate "<变更名>" --type change --strict（沿用选定规划根及适用的 --store），修正本次文档问题后再交付。
+      status 的完成状态只证明文件存在，不能代替内容核对；CLI 校验也不能代替上述语义检查。
+      最终只简要报告核验结果，让用户主要审查 Proposal 和 Specs，等待确认后 Apply。
     requires:
       - specs
 apply:

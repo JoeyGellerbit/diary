@@ -5,7 +5,9 @@ context: |
   所有文档正文、需求名称、场景描述和面向用户的说明使用简体中文。
   保留 OpenSpec 解析所需的英文结构标题、SHALL/MUST、WHEN/THEN 等标记。
   遵守项目 AGENTS.md，以当前代码和已有主规格为事实依据，不擅自扩展需求。
-  新变更使用 lightweight：只生成 proposal、specs、tasks，不生成 design.md 或替代设计文档。
+  简洁要求只约束交付文件，不得省略影响内容准确性的能力盘点、完整阅读、分析和核验。
+  完整阅读相关能力即可；交付文件不附全量能力清单、阅读日志或详细分析过程。
+  新变更使用 lightweight：只使用 proposal、specs、tasks 三类文档，不生成 design.md 或替代设计文档。
   已有变更沿用自身 .openspec.yaml 中的 Schema，不迁移或改写历史文件。
   用户主要审查 Proposal 和 Specs；确认后通过原 Apply 工作流实施。
   Tasks 供 Codex 执行和恢复进度，不要求用户逐项审查技术细节。
