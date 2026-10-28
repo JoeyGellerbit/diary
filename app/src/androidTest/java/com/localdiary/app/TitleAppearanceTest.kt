@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
@@ -92,8 +93,9 @@ class TitleAppearanceTest {
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val style = layouts.single().layoutInput.style
         assertEquals(20.sp, style.fontSize)
+        assertEquals(FontWeight.Bold, style.fontWeight)
         assertEquals(TextAlign.Center, style.textAlign)
-        assertEquals(FontFamily(Font(R.font.fz_heiti)), style.fontFamily)
+        assertEquals(FontFamily(Font(R.font.fz_xiaobiaosong)), style.fontFamily)
         val titleBounds = node.fetchSemanticsNode().boundsInRoot
         val contentBounds = compose.onNodeWithTag("diary-content").fetchSemanticsNode().boundsInRoot
         assertEquals("Title container must center in the page", contentBounds.center.x, titleBounds.center.x, 1f)
@@ -115,7 +117,7 @@ class TitleAppearanceTest {
     private fun assertDistinctChineseGlyphs() {
         val paint = Paint().apply {
             textSize = 48f
-            typeface = requireNotNull(ResourcesCompat.getFont(compose.activity, R.font.fz_heiti))
+            typeface = requireNotNull(ResourcesCompat.getFont(compose.activity, R.font.fz_xiaobiaosong))
         }
         val titleGlyphs = Path()
         paint.getTextPath(sample, 0, sample.length, 0f, 0f, titleGlyphs)
