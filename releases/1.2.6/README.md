@@ -8,3 +8,5 @@
 - 正文仍为 17sp，首页样式保持原样；字体来源见 [FONTS.md](../../docs/FONTS.md)。
 
 按用户要求仅构建签名 APK，跳过 Lint，未运行单元测试、界面测试、模拟器或安装验证。现有测试预期已同步但未执行。构建记录为 `.local/title-bold-xiaobiaosong-build.log`。
+
+2026-10-28，用户明确反馈“ok了，归档吧”，据此记录本版用户验收通过。该结论来自用户反馈，未新增开发侧测试或真机日志。`add-diary-titles` 的最终规格已同步，变更归档于 [2026-10-28-add-diary-titles](../../openspec/changes/archive/2026-10-28-add-diary-titles/)。

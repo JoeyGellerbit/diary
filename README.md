@@ -17,6 +17,7 @@
 - `openspec/specs/`：已验收功能的正式需求规格，供后续开发参照。
 - `openspec/changes/archive/2026-10-22-first-usable-android-diary/`：首版规划、设计与已完成任务的归档记录。
 - `openspec/changes/archive/2026-10-27-use-system-photo-picker/`：已验收的系统选图与授权相册兼容变更。
+- `openspec/changes/archive/2026-10-28-add-diary-titles/`：已验收的标题功能及最终加粗方正小标宋简体、20sp 居中样式。
 - [构建说明](docs/BUILD.md)：固定工具版本与本地构建方法。
 - [验收记录](docs/VALIDATION.md)：自动测试、模拟器证据及用户手机验收确认。
 - [相册选图验证](docs/PHOTO_PICKER_VALIDATION.md)：本次系统选图、授权相册和真机待验范围。
