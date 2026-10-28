@@ -68,6 +68,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -217,16 +219,19 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(padding).testTag("diary-content"),
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item(key = "title") {
+                val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif,
+                    fontSize = 17.sp, lineHeight = 28.sp, textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurface)
                 if (state.editing) BasicTextField(state.title, onValueChange = viewModel::changeTitle, enabled = enabled,
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onSurface),
+                    textStyle = titleStyle,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("diary-title")
                         .onFocusChanged { if (it.isFocused) viewModel.focused(null) }
                         .semantics { contentDescription = "日记标题" },
                     decorationBox = { input ->
-                        Box {
-                            if (state.title.text.isBlank()) Text("无标题", style = MaterialTheme.typography.headlineSmall,
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                            if (state.title.text.isBlank()) Text("无标题", style = titleStyle, modifier = Modifier.fillMaxWidth(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             input()
                         }
