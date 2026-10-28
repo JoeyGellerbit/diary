@@ -1,6 +1,6 @@
 # 图片组功能验证
 
-日期：2026-10-28。对应变更 `add-image-groups-and-context-menu`，交付版本 `1.3.0`、versionCode `11`。全部设备操作针对本项目 AOSP 模拟器及合成照片，不读取用户手机日记；本次荣耀手机验收待用户安装后确认。
+日期：2026-10-28。对应变更 `add-image-groups-and-context-menu`，首个交付版本 `1.3.0`、versionCode `11`，最终交付 `1.3.2`、versionCode `13`。全部设备操作针对本项目 AOSP 模拟器及合成照片，不读取用户手机日记。用户于当日反馈“ok了，归档”，据此记录最终功能验收通过；用户反馈与下列开发侧验证分别记录，未新增工具采集的逐项真机日志。
 
 ## 自动检查
 
@@ -65,4 +65,4 @@ API 35 首轮组件测试曾受模拟器 System UI 无响应对话框遮挡，�
 - 发布构建和 lint 通过，0 错误、9 条既有警告。最终包签名、无 INTERNET 权限、备份禁用资源和 ZIP 对齐检查通过；证书与 1.3.1 一致。
 - 实际覆盖安装 1.3.1 → 1.3.2 后，模拟器中版本 3 数据库的 2 篇日记、6 个内容块、3 张图片的字节哈希全部一致；见 `.local/verification/image-quality-upgrade-check.json`。已有图片无需重新插入。
 
-构建日志为 `.local/image-quality-release-build.log`，本地检查为 `.local/image-quality-build.log`，界面结果为 `.local/image-quality-ui26.log`。安装包 `releases/1.3.2/diary-1.3.2.apk`，versionCode `13`，大小 `9,050,044` 字节，SHA-256 为 `9043690847f18cfdb4780a98d3b3ebb5f628084b6b3a437c6e23a96338c9cc74`。本次未连接用户手机，实际效果待安装验收。
+构建日志为 `.local/image-quality-release-build.log`，本地检查为 `.local/image-quality-build.log`，界面结果为 `.local/image-quality-ui26.log`。安装包 `releases/1.3.2/diary-1.3.2.apk`，versionCode `13`，大小 `9,050,044` 字节，SHA-256 为 `9043690847f18cfdb4780a98d3b3ebb5f628084b6b3a437c6e23a96338c9cc74`。本次未连接用户手机；用户已通过对话确认验收，未将该反馈等同于逐项真机测试记录。
