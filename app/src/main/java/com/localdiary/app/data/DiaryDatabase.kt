@@ -39,6 +39,7 @@ data class BlockEntity(
     val position: Int,
     val text: String,
     val imageName: String?,
+    val imageGroupId: String? = null,
 )
 
 data class DiarySummary(val day: String, val title: String, val hasImages: Boolean)
@@ -80,11 +81,17 @@ interface DiaryDao {
     suspend fun deleteDiary(day: String)
 }
 
-@Database(entities = [DiaryEntity::class, BlockEntity::class], version = 2, exportSchema = true)
+@Database(entities = [DiaryEntity::class, BlockEntity::class], version = 3, exportSchema = true)
 abstract class DiaryDatabase : RoomDatabase() {
     abstract fun diaryDao(): DiaryDao
 
     companion object {
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE diary_blocks ADD COLUMN imageGroupId TEXT")
+            }
+        }
+
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE diaries ADD COLUMN title TEXT NOT NULL DEFAULT ''")

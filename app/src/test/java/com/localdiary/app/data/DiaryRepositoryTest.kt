@@ -43,7 +43,7 @@ class DiaryRepositoryTest {
 
     private fun reopen() {
         database = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), DiaryDatabase::class.java,
-            File(directory, "diary.db").path).addMigrations(DiaryDatabase.MIGRATION_1_2).build()
+            File(directory, "diary.db").path).addMigrations(DiaryDatabase.MIGRATION_1_2, DiaryDatabase.MIGRATION_2_3).build()
         repository = DiaryRepository(database, ImageStore(File(directory, "images")))
     }
 
@@ -131,6 +131,34 @@ class DiaryRepositoryTest {
         val restored = repository.open(day)
         assertEquals("旧日记的新标题", restored.title)
         assertEquals(migrated.blocks, restored.blocks)
+        assertArrayEquals(bytes, repository.images.file(image).readBytes())
+    }
+
+    @Test fun versionTwoMigrationPreservesTitleLegacyImagesAndNewGroups() = runBlocking {
+        database.close()
+        val image = "${UUID.randomUUID()}.image"
+        val bytes = png()
+        File(directory, "images/$image").writeBytes(bytes)
+        SQLiteDatabase.openOrCreateDatabase(File(directory, "diary.db"), null).use { old ->
+            old.execSQL("CREATE TABLE diaries (day TEXT NOT NULL PRIMARY KEY, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, revision INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '')")
+            old.execSQL("CREATE TABLE diary_blocks (id TEXT NOT NULL PRIMARY KEY, day TEXT NOT NULL, position INTEGER NOT NULL, text TEXT NOT NULL, imageName TEXT, FOREIGN KEY(day) REFERENCES diaries(day) ON DELETE CASCADE)")
+            old.execSQL("CREATE UNIQUE INDEX index_diary_blocks_day_position ON diary_blocks(day, position)")
+            old.execSQL("INSERT INTO diaries VALUES (?, 1, 2, 3, '原标题')", arrayOf(day.toString()))
+            old.execSQL("INSERT INTO diary_blocks VALUES ('before', ?, 0, '原文', NULL)", arrayOf(day.toString()))
+            old.execSQL("INSERT INTO diary_blocks VALUES ('image', ?, 1, '', ?)", arrayOf(day.toString(), image))
+            old.version = 2
+        }
+        reopen()
+        val migrated = repository.open(day)
+        assertEquals("原标题", migrated.title)
+        assertNull(migrated.blocks.last().imageGroupId)
+        assertArrayEquals(bytes, repository.images.file(image).readBytes())
+        val group = List(4) { DiaryBlock(imageName = image, imageGroupId = "batch") }
+        repository.save(migrated.session, migrated.blocks + group, 4, migrated.title)
+        database.close(); reopen()
+        val restored = repository.open(day)
+        assertEquals("原标题", restored.title)
+        assertEquals(migrated.blocks + group, restored.blocks)
         assertArrayEquals(bytes, repository.images.file(image).readBytes())
     }
 

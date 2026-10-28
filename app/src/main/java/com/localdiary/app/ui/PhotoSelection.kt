@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -70,11 +71,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun rememberPhotoSelection(onSelected: (Uri) -> Unit, onCancel: () -> Unit, onError: (String) -> Unit): () -> Unit {
+fun rememberPhotoSelection(onSelected: (List<Uri>) -> Unit, onCancel: () -> Unit, onError: (String) -> Unit): () -> Unit {
     val context = LocalContext.current
     var showGallery by rememberSaveable { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(LocalPhotoPicker()) { uri ->
-        if (uri == null) onCancel() else onSelected(uri)
+    val picker = rememberLauncherForActivityResult(LocalPhotoPicker()) { uris ->
+        when {
+            uris.isEmpty() -> onCancel()
+            uris.size > 4 -> { onCancel(); onError("每次最多插入 4 张图片，请重新选择。") }
+            else -> onSelected(uris)
+        }
     }
     if (showGallery) GalleryPicker(onSelected = {
         showGallery = false
@@ -94,14 +99,15 @@ fun rememberPhotoSelection(onSelected: (Uri) -> Unit, onCancel: () -> Unit, onEr
 }
 
 @Composable
-internal fun GalleryPicker(onSelected: (Uri) -> Unit, onCancel: () -> Unit) {
+internal fun GalleryPicker(onSelected: (List<Uri>) -> Unit, onCancel: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var refresh by remember { mutableIntStateOf(0) }
     var requested by rememberSaveable { mutableStateOf(false) }
     var albumTab by rememberSaveable { mutableStateOf(false) }
     var albumId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var selected by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var selectionNotice by remember { mutableStateOf(false) }
     val access = remember(refresh) { photoAccess(context) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
     DisposableEffect(lifecycle) {
@@ -115,7 +121,6 @@ internal fun GalleryPicker(onSelected: (Uri) -> Unit, onCancel: () -> Unit) {
             permissions.launch(photoPermissions())
         }
     }
-    LaunchedEffect(refresh) { selected = null }
     val result by produceState<Result<List<GalleryPhoto>>?>(null, access, refresh) {
         value = null
         if (access != PhotoAccess.None) value = withContext(Dispatchers.IO) {
@@ -127,7 +132,13 @@ internal fun GalleryPicker(onSelected: (Uri) -> Unit, onCancel: () -> Unit) {
         }
     }
     val photos = result?.getOrNull().orEmpty()
-    val chosen = photos.firstOrNull { it.uri.toString() == selected }
+    LaunchedEffect(result) {
+        result?.onSuccess { available ->
+            val accessible = available.map { it.uri.toString() }.toSet()
+            selected = selected.filter { it in accessible }
+        }
+    }
+    val chosen = selected.mapNotNull { uri -> photos.firstOrNull { it.uri.toString() == uri } }
     Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Scaffold(topBar = {
@@ -150,8 +161,12 @@ internal fun GalleryPicker(onSelected: (Uri) -> Unit, onCancel: () -> Unit) {
                     }
                 }
             }, bottomBar = {
-                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.End) {
-                    Button(onClick = { chosen?.let { onSelected(it.uri) } }, enabled = chosen != null && access != PhotoAccess.None) {
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("已选 ${chosen.size}/4 张")
+                        if (selectionNotice) Text("每次最多选择 4 张", color = MaterialTheme.colorScheme.error)
+                    }
+                    Button(onClick = { onSelected(chosen.map { it.uri }) }, enabled = chosen.isNotEmpty() && access != PhotoAccess.None) {
                         Text("插入图片")
                     }
                 }
@@ -189,12 +204,19 @@ internal fun GalleryPicker(onSelected: (Uri) -> Unit, onCancel: () -> Unit) {
                         else -> LazyVerticalGrid(GridCells.Adaptive(100.dp), contentPadding = PaddingValues(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             items(if (albumTab) photos.filter { it.albumId == albumId } else photos, key = { it.uri.toString() }) { photo ->
-                                val isSelected = photo.uri.toString() == selected
+                                val uri = photo.uri.toString()
+                                val isSelected = uri in selected
                                 Box(Modifier.aspectRatio(1f).border(if (isSelected) 3.dp else 0.dp, MaterialTheme.colorScheme.primary)
-                                    .clickable { selected = if (isSelected) null else photo.uri.toString() }
+                                    .clickable {
+                                        when {
+                                            isSelected -> { selected = selected - uri; selectionNotice = false }
+                                            selected.size < 4 -> { selected = selected + uri; selectionNotice = false }
+                                            else -> selectionNotice = true
+                                        }
+                                    }
                                     .semantics { contentDescription = "选择照片 ${photo.uri.lastPathSegment}" }) {
                                     PhotoThumbnail(photo, Modifier.fillMaxSize())
-                                    if (isSelected) Text("✓", Modifier.align(Alignment.TopEnd).background(MaterialTheme.colorScheme.primary).padding(4.dp),
+                                    if (isSelected) Text("${selected.indexOf(uri) + 1}", Modifier.align(Alignment.TopEnd).background(MaterialTheme.colorScheme.primary).padding(4.dp),
                                         color = MaterialTheme.colorScheme.onPrimary)
                                 }
                             }

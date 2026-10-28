@@ -102,10 +102,11 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     var showPrivacy by rememberSaveable { mutableStateOf(!preferences.getBoolean("privacy_seen", false)) }
     var showCalendar by rememberSaveable { mutableStateOf(false) }
     var preview by rememberSaveable { mutableStateOf<String?>(null) }
-    var removeId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val selectPhoto = rememberPhotoSelection(
-        onSelected = { uri -> viewModel.importImage { context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取图片") } },
+        onSelected = { uris -> viewModel.importImages(uris.map { uri ->
+            { context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取图片") }
+        }) },
         onCancel = viewModel::cancelImport,
         onError = { viewModel.notice.value = it },
     )
@@ -115,7 +116,7 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     if (editor == null) {
         Home(summaries, loading, { viewModel.open(LocalDate.now()) }, { showCalendar = true }, { showPrivacy = true }, viewModel::open)
     } else {
-        Editor(editor!!, images, viewModel, onImage = { preview = it }, removeImage = { removeId = it },
+        Editor(editor!!, images, viewModel, onImage = { preview = it }, removeImage = viewModel::removeImage,
             delete = { confirmDelete = true }, addImage = {
                 viewModel.prepareImport(selectPhoto)
             })
@@ -130,10 +131,6 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     })
     if (notice != null) AlertDialog(onDismissRequest = { viewModel.notice.value = null }, title = { Text("操作未完成") },
         text = { Text(notice!!) }, confirmButton = { TextButton(onClick = { viewModel.notice.value = null }) { Text("知道了") } })
-    if (removeId != null) AlertDialog(onDismissRequest = { removeId = null }, title = { Text("移除这张图片？") },
-        text = { Text("只移除日记中的图片，手机原图会保留。") },
-        confirmButton = { TextButton(onClick = { viewModel.removeImage(removeId!!); removeId = null }) { Text("移除") } },
-        dismissButton = { TextButton(onClick = { removeId = null }) { Text("取消") } })
     if (confirmDelete && editor != null) AlertDialog(onDismissRequest = { confirmDelete = false },
         title = { Text("删除这篇日记？") }, text = { Text("将删除${editor!!.session.day.format(dateFormat)}的全部文字和图片。此操作不可恢复。") },
         confirmButton = { TextButton(onClick = { confirmDelete = false; viewModel.delete() }) { Text("确认删除", color = MaterialTheme.colorScheme.error) } },
@@ -182,10 +179,11 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
     var showMenu by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val enabled = state.editing && !state.closing && !state.imageBusy
+    val content = remember(state.blocks) { editorItems(state.blocks) }
     LaunchedEffect(state.focusId, state.editing) {
         if (state.editing && state.focusId != null) {
-            val index = state.blocks.indexOfFirst { it.id == state.focusId }
-            if (index >= 0) listState.animateScrollToItem(if (index == 0) 0 else index + 1)
+            val index = content.indexOfFirst { item -> item.any { it.id == state.focusId } }
+            if (index >= 0) listState.animateScrollToItem(index + 1)
         }
     }
     Scaffold(Modifier.imePadding(), topBar = {
@@ -242,13 +240,10 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
                 else Text(state.title.text.trim().ifBlank { "无标题" }, style = titleStyle,
                     modifier = Modifier.fillMaxWidth().testTag("diary-title"))
             }
-            items(state.blocks, key = { it.id }) { block ->
+            items(content, key = { it.first().imageGroupId ?: it.first().id }) { item ->
+                val block = item.first()
                 if (block.imageName != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        LocalImage(block.imageName, images, Modifier.fillMaxWidth().heightIn(min = 100.dp, max = 360.dp)
-                            .clip(RoundedCornerShape(12.dp)).clickable { onImage(block.imageName) })
-                        if (state.editing) TextButton(onClick = { removeImage(block.id) }, enabled = enabled) { Text("移除图片") }
-                    }
+                    ImageGroup(item, images, enabled, onImage, removeImage)
                 } else if (state.editing) {
                     val focus = remember(block.id) { FocusRequester() }
                     LaunchedEffect(state.focusId, enabled) { if (enabled && state.focusId == block.id) focus.requestFocus() }
@@ -268,14 +263,14 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
 }
 
 @Composable
-private fun LocalImage(name: String, images: ImageStore, modifier: Modifier, maxDimension: Int = 1100) {
+internal fun LocalImage(name: String, images: ImageStore, modifier: Modifier, maxDimension: Int = 1100) {
     val bitmap by produceState<Result<Bitmap>?>(null, name, maxDimension) {
         value = withContext(Dispatchers.IO) { runCatching { images.decode(name, maxDimension) } }
     }
     Box(modifier, contentAlignment = Alignment.Center) {
         when {
             bitmap == null -> CircularProgressIndicator(Modifier.size(28.dp))
-            bitmap!!.isSuccess -> Image(bitmap!!.getOrThrow().asImageBitmap(), contentDescription = "日记图片", modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.Fit)
+            bitmap!!.isSuccess -> Image(bitmap!!.getOrThrow().asImageBitmap(), contentDescription = "日记图片", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             else -> Text("图片暂时无法读取", modifier = Modifier.padding(24.dp))
         }
     }

@@ -189,6 +189,62 @@ class DiaryViewModelTest {
         assertEquals(listOf("前文", "", "后文"), gateway.blocks.map { it.text })
     }
 
+    @Test fun batchInsertionAndReopenKeepSeparateGroupsAndText() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val text = viewModel.editor.value!!.blocks.single().id
+        viewModel.changeText(text, TextFieldValue("前文后文", TextRange(2)))
+        viewModel.focused(text)
+        viewModel.prepareImport {}; advanceUntilIdle()
+        viewModel.importImages(List(4) { { error("unused") } }); advanceUntilIdle()
+        val first = gateway.blocks.filter { it.imageName != null }
+        assertEquals(4, first.size)
+        assertEquals(1, first.map { it.imageGroupId }.distinct().size)
+        assertNotNull(first.first().imageGroupId)
+        assertEquals(listOf("前文", "后文"), gateway.blocks.filter { it.imageName == null }.map { it.text })
+        viewModel.focused(null)
+        viewModel.prepareImport {}; advanceUntilIdle()
+        viewModel.importImages(List(3) { { error("unused") } }); advanceUntilIdle()
+        val saved = gateway.blocks
+        viewModel.back(); advanceUntilIdle()
+        viewModel.open(day); advanceUntilIdle()
+        assertEquals(listOf(4, 3), editorItems(viewModel.editor.value!!.blocks)
+            .filter { it.first().imageName != null }.map { it.size })
+        assertEquals(saved.filter { it.imageName != null }, viewModel.editor.value!!.blocks.filter { it.imageName != null }.map { it.stored() })
+        val removed = first[1].id
+        viewModel.removeImage(removed); advanceUntilIdle()
+        assertEquals(listOf(3, 3), editorItems(viewModel.editor.value!!.blocks)
+            .filter { it.first().imageName != null }.map { it.size })
+        assertFalse(gateway.blocks.any { it.id == removed })
+    }
+
+    @Test fun failedBatchAndOversizeSelectionNeverInsertPartialGroups() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val id = viewModel.editor.value!!.blocks.single().id
+        viewModel.changeText(id, TextFieldValue("原文")); advanceUntilIdle()
+        gateway.failImportAt = 2
+        viewModel.importImages(List(3) { { error("unused") } }); advanceUntilIdle()
+        assertEquals("原文", gateway.blocks.single().text)
+        assertFalse(viewModel.editor.value!!.imageBusy)
+        assertNotNull(viewModel.notice.value)
+        val calls = gateway.importCount
+        viewModel.importImages(List(5) { { error("unused") } }); advanceUntilIdle()
+        assertEquals(calls, gateway.importCount)
+        assertEquals("原文", gateway.blocks.single().text)
+    }
+
+    @Test fun batchSaveFailureKeepsTheWholeGroupForRetry() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        gateway.failSave = true
+        viewModel.importImages(List(4) { { error("unused") } }); advanceUntilIdle()
+        assertTrue(viewModel.editor.value!!.saveFailed)
+        assertEquals(4, viewModel.editor.value!!.blocks.count { it.imageName != null })
+        assertTrue(gateway.blocks.isEmpty())
+        gateway.failSave = false
+        viewModel.retry(); advanceUntilIdle()
+        assertEquals(4, gateway.blocks.count { it.imageName != null })
+        assertFalse(viewModel.editor.value!!.saveFailed)
+    }
+
     private class FakeDiary : DiaryGateway {
         override val summaries = MutableStateFlow(emptyList<DiarySummary>())
         var blocks = emptyList<DiaryBlock>()
@@ -197,6 +253,8 @@ class DiaryViewModelTest {
         var failSave = false
         var failDelete = false
         var failImport = false
+        var failImportAt = -1
+        var importCount = 0
         var saveCount = 0
         var closed = false
         var deleted = false
@@ -214,7 +272,8 @@ class DiaryViewModelTest {
             deleted = true; blocks = emptyList()
         }
         override suspend fun importImage(session: EditSession, openSource: () -> InputStream): String {
-            if (failImport) throw IOException("模拟读取失败")
+            importCount++
+            if (failImport || importCount == failImportAt) throw IOException("模拟读取失败")
             return "fake-image"
         }
     }

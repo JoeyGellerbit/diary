@@ -16,6 +16,7 @@ data class DiaryBlock(
     val id: String = UUID.randomUUID().toString(),
     val text: String = "",
     val imageName: String? = null,
+    val imageGroupId: String? = null,
 )
 
 data class EditSession(val day: LocalDate, val token: String = UUID.randomUUID().toString())
@@ -57,7 +58,7 @@ class DiaryRepository(
             dao.diary(day.toString()) to dao.blocks(day.toString())
         }
         sessions[day] = session.token
-        OpenedDiary(session, blocks.map { DiaryBlock(it.id, it.text, it.imageName) }, entry?.revision ?: 0, entry != null,
+        OpenedDiary(session, blocks.map { DiaryBlock(it.id, it.text, it.imageName, it.imageGroupId) }, entry?.revision ?: 0, entry != null,
             entry?.title.orEmpty())
     }
 
@@ -82,7 +83,7 @@ class DiaryRepository(
                     else dao.updateDiary(session.day.toString(), now, revision, title)
                     dao.deleteBlocks(session.day.toString())
                     dao.insertBlocks(blocks.mapIndexed { position, block ->
-                        BlockEntity(block.id, session.day.toString(), position, block.text, block.imageName)
+                        BlockEntity(block.id, session.day.toString(), position, block.text, block.imageName, block.imageGroupId)
                     })
                     SaveResult(revision, true)
                 }

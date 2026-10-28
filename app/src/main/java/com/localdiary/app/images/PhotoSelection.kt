@@ -13,7 +13,7 @@ import android.provider.MediaStore
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 
-class LocalPhotoPicker : ActivityResultContracts.PickVisualMedia() {
+class LocalPhotoPicker : ActivityResultContracts.PickMultipleVisualMedia(4) {
     override fun createIntent(context: Context, input: PickVisualMediaRequest): Intent =
         super.createIntent(context, input).apply {
             if (action == Intent.ACTION_OPEN_DOCUMENT) throw ActivityNotFoundException("此设备需要使用应用内相册")

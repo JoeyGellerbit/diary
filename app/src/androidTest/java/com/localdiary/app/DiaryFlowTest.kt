@@ -66,11 +66,16 @@ class DiaryFlowTest {
         }
         compose.onNodeWithText("返回日记").assertExists().performClick()
         compose.onNodeWithText("编辑").performClick()
-        compose.onNodeWithText("移除图片").performScrollTo().performClick()
-        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("移除图片").assertDoesNotExist()
+        compose.onNodeWithContentDescription("日记图片").performTouchInput { longClick() }
+        compose.onNodeWithText("删除图片").assertExists()
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation()
+            .uiAutomation.executeShellCommand("input keyevent 4")).use { it.readBytes() }
+        compose.waitUntil(10000) { compose.onAllNodesWithText("删除图片").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithContentDescription("日记图片").assertExists()
-        compose.onNodeWithText("移除图片").performScrollTo().performClick()
-        compose.onNodeWithText("移除", substring = false).performClick()
+        compose.onNodeWithContentDescription("日记图片").performTouchInput { longClick() }
+        compose.onNodeWithText("删除图片").performClick()
+        compose.onNodeWithText("移除这张图片？").assertDoesNotExist()
         compose.onNodeWithContentDescription("日记图片").assertDoesNotExist()
         compose.onNodeWithText("完成").performClick()
         compose.waitUntil { compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty() }

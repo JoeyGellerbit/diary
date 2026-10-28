@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class LocalPhotoPickerTest {
-    @Test fun systemPickerIsLocalImageOnlyAndSingleSelect() {
+    @Test fun systemPickerIsLocalImageOnlyAndLimitedToFour() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         assertTrue(ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context))
         val intent = LocalPhotoPicker().createIntent(context,
@@ -24,7 +24,7 @@ class LocalPhotoPickerTest {
         assertEquals(MediaStore.ACTION_PICK_IMAGES, intent.action)
         assertEquals("image/*", intent.type)
         assertTrue(intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
-        assertFalse(intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+        assertEquals(4, intent.getIntExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 0))
     }
 
     @Test

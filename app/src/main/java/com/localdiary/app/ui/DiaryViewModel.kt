@@ -26,8 +26,9 @@ data class EditableBlock(
     val id: String = UUID.randomUUID().toString(),
     val value: TextFieldValue = TextFieldValue(),
     val imageName: String? = null,
+    val imageGroupId: String? = null,
 ) {
-    fun stored() = DiaryBlock(id, value.text, imageName)
+    fun stored() = DiaryBlock(id, value.text, imageName, imageGroupId)
 }
 
 data class EditorState(
@@ -184,15 +185,25 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
 
     fun cancelImport() { insertionAnchor = null }
 
-    fun importImage(openSource: () -> InputStream) {
+    fun importImage(openSource: () -> InputStream) = importImages(listOf(openSource))
+
+    fun importImages(sources: List<() -> InputStream>) {
         val current = _editor.value ?: return
-        if (current.imageBusy || current.closing) return
+        if (!current.editing || current.imageBusy || current.closing) return
+        if (sources.size !in 1..4) {
+            insertionAnchor = null
+            notice.value = "每次请选择 1～4 张图片。"
+            return
+        }
         val anchor = insertionAnchor
         insertionAnchor = null
         _editor.value = current.copy(imageBusy = true)
         importJob = viewModelScope.launch {
             try {
-                val imageName = repository.importImage(current.session, openSource)
+                val groupId = UUID.randomUUID().toString()
+                val imported = sources.map { source ->
+                    EditableBlock(imageName = repository.importImage(current.session, source), imageGroupId = groupId)
+                }
                 val latest = _editor.value?.takeIf { it.session == current.session } ?: return@launch
                 val index = latest.blocks.indexOfFirst { it.id == anchor?.first && it.imageName == null }
                 val result = latest.blocks.toMutableList()
@@ -202,10 +213,10 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
                     val offset = anchor!!.second.coerceIn(0, text.value.text.length)
                     trailing = EditableBlock(value = TextFieldValue(text.value.text.substring(offset)))
                     result[index] = text.copy(value = TextFieldValue(text.value.text.substring(0, offset)))
-                    result.addAll(index + 1, listOf(EditableBlock(imageName = imageName), trailing))
+                    result.addAll(index + 1, imported + trailing)
                 } else {
                     trailing = EditableBlock()
-                    result.addAll(listOf(EditableBlock(imageName = imageName), trailing))
+                    result.addAll(imported + trailing)
                 }
                 _editor.value = latest.copy(blocks = result, revision = latest.revision + 1,
                     imageBusy = false, saveFailed = false, focusId = trailing.id)
@@ -214,14 +225,15 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 _editor.value?.takeIf { it.session == current.session }?.let { _editor.value = it.copy(imageBusy = false) }
-                notice.value = "图片导入失败。请选择可读取的 JPEG、PNG 或静态 WebP，并检查手机可用空间。"
+                notice.value = "本批图片未插入。请选择可读取的 JPEG、PNG 或静态 WebP，并检查手机可用空间后重试。"
             }
         }
     }
 
     fun removeImage(id: String) {
         val current = _editor.value ?: return
-        if (current.closing || current.imageBusy) return
+        if (!current.editing || current.closing || current.imageBusy) return
+        if (current.blocks.none { it.id == id && it.imageName != null }) return
         val blocks = editable(current.blocks.filterNot { it.id == id }.map { it.stored() })
         _editor.value = current.copy(blocks = blocks, revision = current.revision + 1, saveFailed = false)
         saves.trySend(Unit)
@@ -250,8 +262,10 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
         val result = mutableListOf<EditableBlock>()
         blocks.forEach { block ->
             if (block.imageName != null) {
-                if (result.isEmpty() || result.last().imageName != null) result += EditableBlock()
-                result += EditableBlock(block.id, imageName = block.imageName)
+                val previous = result.lastOrNull()
+                if (previous == null || (previous.imageName != null &&
+                        (block.imageGroupId == null || previous.imageGroupId != block.imageGroupId))) result += EditableBlock()
+                result += EditableBlock(block.id, imageName = block.imageName, imageGroupId = block.imageGroupId)
             } else if (result.lastOrNull()?.imageName == null && result.isNotEmpty()) {
                 val previous = result.removeAt(result.lastIndex)
                 result += previous.copy(value = TextFieldValue(previous.value.text + block.text, TextRange(previous.value.text.length)))
