@@ -64,3 +64,7 @@ API 35 上的 `DiaryFlowTest` 三项流程均通过：
 ## 1.2.4 方正小标宋简体标题
 
 标题改为用户同一压缩包中的方正小标宋简体（FZXBSJW.TTF）和 19sp，保持编辑、阅读居中，正文仍为 17sp。按要求仅构建 APK，未做测试验证；构建记录为 `.local/title-xiaobiaosong-build.log`。安装包与版本信息见 [1.2.4 交付说明](../releases/1.2.4/README.md)。
+
+## 1.2.5 方正黑体简体标题
+
+标题改为用户同一压缩包中的方正黑体简体（FZHTJW.TTF）和 20sp，保持编辑、阅读居中，正文仍为 17sp。按要求仅构建 APK，未做测试验证；构建记录为 `.local/title-heiti-build.log`。安装包与版本信息见 [1.2.5 交付说明](../releases/1.2.5/README.md)。

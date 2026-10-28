@@ -88,7 +88,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private val dateFormat = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.SIMPLIFIED_CHINESE)
-private val DiaryTitleFont = FontFamily(Font(R.font.fz_xiaobiaosong))
+private val DiaryTitleFont = FontFamily(Font(R.font.fz_heiti))
 private const val PrivacyText = "日记文字和图片仅保存在本机，应用无需联网，不上传数据，也不使用系统云备份。\n\n首版没有备份恢复或应用锁，请使用手机自身锁屏保护。卸载应用、清除应用数据会删除全部日记；手机损坏或丢失也可能导致内容永久丢失。"
 
 @Composable
@@ -223,7 +223,7 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item(key = "title") {
                 val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = DiaryTitleFont,
-                    fontSize = 19.sp, lineHeight = 28.sp, textAlign = TextAlign.Center,
+                    fontSize = 20.sp, lineHeight = 28.sp, textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurface)
                 if (state.editing) BasicTextField(state.title, onValueChange = viewModel::changeTitle, enabled = enabled,
                     singleLine = true,
