@@ -56,3 +56,7 @@ API 35 上的 `DiaryFlowTest` 三项流程均通过：
 构建记录：`.local/title-consistency-build.log`、`.local/title-consistency-test-build-final.log`；定向测试：`.local/title-consistency-api26.log`、`.local/title-consistency-api35.log`；截图：`.local/verification/kai-title-*-api26.png`、`kai-title-*-api35.png`、`kai-release-*.png`；APK 检查：`.local/verification/title-consistency-apk-report.json`。交付包与哈希见 [1.2.2 交付说明](../releases/1.2.2/README.md)，等待用户手机验收后归档。
 
 补充页面居中断言后并发复验，API 35 曾在诊断截图的 PixelCopy 步骤超时；关闭另一模拟器后单独重跑完整用例通过，最终 API 35 用例耗时 23.808 秒，API 26 为 19.922 秒。未改动产品代码或跳过断言，原失败日志保留为 `.local/title-consistency-api35-pixelcopy-timeout.log`。
+
+## 1.2.3 用户指定字体与字号
+
+标题改为用户提供的方正楷体简体和 18sp，编辑、阅读保持居中，正文仍为 17sp。按用户明确要求不做测试验证，仅构建 APK，构建记录为 `.local/title-founder-build.log`；未运行 Lint、单元测试、界面测试、模拟器或安装验证。已有测试预期已同步但未执行，历史结果不作为本版的测试结论。安装包与版本信息见 [1.2.3 交付说明](../releases/1.2.3/README.md)。

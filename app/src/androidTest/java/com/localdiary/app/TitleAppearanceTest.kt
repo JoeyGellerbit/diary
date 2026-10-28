@@ -91,9 +91,9 @@ class TitleAppearanceTest {
         val layouts = mutableListOf<TextLayoutResult>()
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val style = layouts.single().layoutInput.style
-        assertEquals(17.sp, style.fontSize)
+        assertEquals(18.sp, style.fontSize)
         assertEquals(TextAlign.Center, style.textAlign)
-        assertEquals(FontFamily(Font(R.font.lxgw_wenkai_regular)), style.fontFamily)
+        assertEquals(FontFamily(Font(R.font.fz_kaiti)), style.fontFamily)
         val titleBounds = node.fetchSemanticsNode().boundsInRoot
         val contentBounds = compose.onNodeWithTag("diary-content").fetchSemanticsNode().boundsInRoot
         assertEquals("Title container must center in the page", contentBounds.center.x, titleBounds.center.x, 1f)
@@ -115,7 +115,7 @@ class TitleAppearanceTest {
     private fun assertDistinctChineseGlyphs() {
         val paint = Paint().apply {
             textSize = 48f
-            typeface = requireNotNull(ResourcesCompat.getFont(compose.activity, R.font.lxgw_wenkai_regular))
+            typeface = requireNotNull(ResourcesCompat.getFont(compose.activity, R.font.fz_kaiti))
         }
         val kai = Path()
         paint.getTextPath(sample, 0, sample.length, 0f, 0f, kai)
