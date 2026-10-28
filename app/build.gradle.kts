@@ -21,8 +21,8 @@ android {
         applicationId = "com.localdiary.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("diaryVersionCode").orNull?.toInt() ?: 11
-        versionName = "1.3.0"
+        versionCode = providers.gradleProperty("diaryVersionCode").orNull?.toInt() ?: 12
+        versionName = "1.3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

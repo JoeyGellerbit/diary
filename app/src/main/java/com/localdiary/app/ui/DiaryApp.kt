@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -179,7 +180,11 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
     var showMenu by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val enabled = state.editing && !state.closing && !state.imageBusy
-    val content = remember(state.blocks) { editorItems(state.blocks) }
+    val bodyLineHeight = with(LocalDensity.current) { 28.sp.toDp() }
+    val bodyLineSpacing = with(LocalDensity.current) { (28 - 17).sp.toDp() }
+    val content = remember(state.blocks, state.editing) {
+        editorItems(state.blocks.filter { state.editing || it.imageName != null || it.value.text.isNotEmpty() })
+    }
     LaunchedEffect(state.focusId, state.editing) {
         if (state.editing && state.focusId != null) {
             val index = content.indexOfFirst { item -> item.any { it.id == state.focusId } }
@@ -218,7 +223,7 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
         }
     }) { padding ->
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(padding).testTag("diary-content"),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(bodyLineSpacing)) {
             item(key = "title") {
                 val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = DiaryTitleFont,
                     fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, textAlign = TextAlign.Center,
@@ -250,13 +255,14 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
                     BasicTextField(block.value, onValueChange = { viewModel.changeText(block.id, it) }, enabled = enabled,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 28.sp, color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).focusRequester(focus)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = bodyLineHeight).focusRequester(focus)
                             .onFocusChanged { if (it.isFocused) viewModel.focused(block.id) }.testTag("diary-text-${block.id}")
                             .semantics { contentDescription = "日记文字" },
                         decorationBox = { input ->
                             Box { if (block.value.text.isEmpty()) Text("记录这一天…", fontSize = 17.sp, lineHeight = 28.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); input() }
                         })
-                } else if (block.value.text.isNotEmpty()) Text(block.value.text, fontSize = 17.sp, lineHeight = 28.sp)
+                } else if (block.value.text.isNotEmpty()) Text(block.value.text, fontSize = 17.sp, lineHeight = 28.sp,
+                    modifier = Modifier.testTag("diary-text-${block.id}"))
             }
         }
     }
@@ -264,20 +270,31 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
 
 @Composable
 internal fun LocalImage(name: String, images: ImageStore, modifier: Modifier, maxDimension: Int = 1100) {
+    LocalImageContent(localBitmap(name, images, maxDimension), modifier)
+}
+
+@Composable
+internal fun localBitmap(name: String, images: ImageStore, maxDimension: Int): Result<Bitmap>? {
     val bitmap by produceState<Result<Bitmap>?>(null, name, maxDimension) {
+        value = null
         value = withContext(Dispatchers.IO) { runCatching { images.decode(name, maxDimension) } }
     }
+    return bitmap
+}
+
+@Composable
+internal fun LocalImageContent(bitmap: Result<Bitmap>?, modifier: Modifier, contentScale: ContentScale = ContentScale.Fit) {
     Box(modifier, contentAlignment = Alignment.Center) {
         when {
             bitmap == null -> CircularProgressIndicator(Modifier.size(28.dp))
-            bitmap!!.isSuccess -> Image(bitmap!!.getOrThrow().asImageBitmap(), contentDescription = "日记图片", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            bitmap.isSuccess -> Image(bitmap.getOrThrow().asImageBitmap(), contentDescription = "日记图片", modifier = Modifier.fillMaxSize(), contentScale = contentScale)
             else -> Text("图片暂时无法读取", modifier = Modifier.padding(24.dp))
         }
     }
 }
 
 @Composable
-private fun ImagePreview(name: String, images: ImageStore, close: () -> Unit) {
+internal fun ImagePreview(name: String, images: ImageStore, close: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {

@@ -42,3 +42,15 @@ API 35 首轮组件测试曾受模拟器 System UI 无响应对话框遮挡，�
 日志保留在 `.local/image-groups-final-build.log`、`.local/image-groups-ui26.log`、`.local/image-groups-ui35.log` 和 `.local/image-groups-ui35-final.log`。早期日志包含上述失败，最终结果以本记录列明的通过项为准。
 
 安装包为 `releases/1.3.0/diary-1.3.0.apk`，大小 `9,050,044` 字节，SHA-256 为 `d0e1dd58bf0e4c443fa125f015665c1cd11291f23f54d41ec11e8cc6311cbbc4`。安装与签名保管说明见同目录 `README.md`，构建方法见 `docs/BUILD.md`。
+
+## 1.3.1 图片显示修正
+
+2026-10-28，按用户反馈修正图片前后空白和不同比例图片的组内高度。本次仅调整显示，不修改数据库结构、日记内容或图片副本。
+
+- 在 API 26、360dp 宽、1.3 倍字号的模拟器中，最终专项 2 项通过：不同比例图片使用最矮图高度，居中裁剪区域的像素检查通过；打开完整大图后可见原图顶部红色、中部绿色和底部蓝色三个区域；编辑和阅读状态的图文间距与实际正文行距对照通过，前后文字可编辑、保存。四图两行高度一致。
+- 本轮另已通过原图片组数量、菜单关闭和直接删除后的重排用例。未改存储或选图流程，因此没有重复运行无关的全套单元与相册测试。
+- 已目视检查 `.local/verification/image-spacing-read-api26.png`、`image-spacing-edit-api26.png` 和 `image-crop-full-preview-api26.png`。早期测试发现字号换算差异，已修正；API 26 不支持测试工具直接截取对话框，最终改用等待实际绘制完成后的整屏截图验证大图。早期失败不作为通过证据。
+- `assembleDebug assembleDebugAndroidTest assembleRelease lintRelease --offline --no-daemon` 通过，lint 为 0 错误、9 条既有警告。最终包签名、无 INTERNET 权限、备份禁用资源和 ZIP 对齐检查通过，证书与 1.3.0 一致。
+- 在模拟器将正式包 1.3.0 覆盖升级至 1.3.1，版本 3 数据库的 2 篇日记、6 个内容块及 3 个图片副本在升级前后完全一致，含图片 SHA-256；见 `.local/verification/image-spacing-upgrade-check.json`。
+
+最终专项日志为 `.local/image-spacing-ui26-final.log`，构建日志为 `.local/image-spacing-final-build.log`。安装包 `releases/1.3.1/diary-1.3.1.apk`，versionCode `12`，大小 `9,050,040` 字节，SHA-256 为 `d639a1fb428ff9409bd984c2eedcb4f7fd02ef004e2e55e12a180780045747eb`。用户手机验收待安装确认。
