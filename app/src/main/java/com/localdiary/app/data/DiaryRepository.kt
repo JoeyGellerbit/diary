@@ -19,13 +19,14 @@ data class DiaryBlock(
 )
 
 data class EditSession(val day: LocalDate, val token: String = UUID.randomUUID().toString())
-data class OpenedDiary(val session: EditSession, val blocks: List<DiaryBlock>, val revision: Long, val exists: Boolean)
+data class OpenedDiary(val session: EditSession, val blocks: List<DiaryBlock>, val revision: Long, val exists: Boolean,
+    val title: String = "")
 data class SaveResult(val revision: Long, val exists: Boolean)
 
 interface DiaryGateway {
     val summaries: Flow<List<DiarySummary>>
     suspend fun open(day: LocalDate): OpenedDiary
-    suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long): SaveResult
+    suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long, title: String = ""): SaveResult
     suspend fun delete(session: EditSession)
     suspend fun close(session: EditSession)
     suspend fun importImage(session: EditSession, openSource: () -> InputStream): String
@@ -56,14 +57,15 @@ class DiaryRepository(
             dao.diary(day.toString()) to dao.blocks(day.toString())
         }
         sessions[day] = session.token
-        OpenedDiary(session, blocks.map { DiaryBlock(it.id, it.text, it.imageName) }, entry?.revision ?: 0, entry != null)
+        OpenedDiary(session, blocks.map { DiaryBlock(it.id, it.text, it.imageName) }, entry?.revision ?: 0, entry != null,
+            entry?.title.orEmpty())
     }
 
     suspend fun datesInMonth(month: YearMonth): List<LocalDate> = withContext(Dispatchers.IO) {
         dao.datesBetween(month.atDay(1).toString(), month.plusMonths(1).atDay(1).toString()).map(LocalDate::parse)
     }
 
-    override suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long): SaveResult = mutate {
+    override suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long, title: String): SaveResult = mutate {
         checkActive(session)
         require(blocks.map { it.id }.distinct().size == blocks.size)
         require(blocks.none { it.imageName != null && it.text.isNotEmpty() })
@@ -73,11 +75,11 @@ class DiaryRepository(
             val old = dao.diary(session.day.toString())
             when {
                 old != null && revision <= old.revision -> SaveResult(old.revision, true)
-                old == null && blocks.none { it.imageName != null || it.text.isNotBlank() } -> SaveResult(revision, false)
+                old == null && title.isBlank() && blocks.none { it.imageName != null || it.text.isNotBlank() } -> SaveResult(revision, false)
                 else -> {
                     val now = System.currentTimeMillis()
-                    if (old == null) dao.insertDiary(DiaryEntity(session.day.toString(), now, now, revision))
-                    else dao.updateDiary(session.day.toString(), now, revision)
+                    if (old == null) dao.insertDiary(DiaryEntity(session.day.toString(), now, now, revision, title))
+                    else dao.updateDiary(session.day.toString(), now, revision, title)
                     dao.deleteBlocks(session.day.toString())
                     dao.insertBlocks(blocks.mapIndexed { position, block ->
                         BlockEntity(block.id, session.day.toString(), position, block.text, block.imageName)

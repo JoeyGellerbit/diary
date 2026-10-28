@@ -44,6 +44,43 @@ class DiaryViewModelTest {
         assertEquals(viewModel.editor.value!!.revision, viewModel.editor.value!!.savedRevision)
     }
 
+    @Test fun titleAndTextShareLatestRevisionAndTitleCompositionDoesNotResave() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val id = viewModel.editor.value!!.blocks.single().id
+        gateway.saveDelay = 600
+        viewModel.changeTitle(TextFieldValue("甲"))
+        advanceTimeBy(301); runCurrent()
+        viewModel.changeTitle(TextFieldValue("中文标题", TextRange(4), TextRange(0, 4)))
+        viewModel.changeText(id, TextFieldValue("共同保存的正文"))
+        advanceTimeBy(601); runCurrent()
+        assertTrue(viewModel.editor.value!!.revision > viewModel.editor.value!!.savedRevision)
+        advanceUntilIdle()
+        assertEquals("中文标题", gateway.title)
+        assertEquals("共同保存的正文", gateway.blocks.single().text)
+        val count = gateway.saveCount
+        viewModel.changeTitle(TextFieldValue("中文标题", TextRange(2), TextRange(0, 2)))
+        advanceUntilIdle()
+        assertEquals(count, gateway.saveCount)
+        assertEquals(TextRange(0, 2), viewModel.editor.value!!.title.composition)
+        assertEquals(TextRange(2), viewModel.editor.value!!.title.selection)
+    }
+
+    @Test fun titleOnlyImmediateBackFailureKeepsInputAndRetryRestoresIt() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        gateway.failSave = true
+        viewModel.changeTitle(TextFieldValue("保留的标题"))
+        viewModel.back(); advanceUntilIdle()
+        assertEquals("保留的标题", viewModel.editor.value!!.title.text)
+        assertTrue(viewModel.editor.value!!.saveFailed)
+        assertFalse(gateway.closed)
+        gateway.failSave = false
+        viewModel.retry(); advanceUntilIdle()
+        viewModel.back(); advanceUntilIdle()
+        assertNull(viewModel.editor.value)
+        viewModel.open(day); advanceUntilIdle()
+        assertEquals("保留的标题", viewModel.editor.value!!.title.text)
+    }
+
     @Test fun immediateBackFlushesAndSaveFailureKeepsTheEditorOpen() = runTest(dispatcher) {
         viewModel.open(day); runCurrent()
         val id = viewModel.editor.value!!.blocks.single().id
@@ -155,6 +192,7 @@ class DiaryViewModelTest {
     private class FakeDiary : DiaryGateway {
         override val summaries = MutableStateFlow(emptyList<DiarySummary>())
         var blocks = emptyList<DiaryBlock>()
+        var title = ""
         var saveDelay = 0L
         var failSave = false
         var failDelete = false
@@ -162,12 +200,12 @@ class DiaryViewModelTest {
         var saveCount = 0
         var closed = false
         var deleted = false
-        override suspend fun open(day: LocalDate) = OpenedDiary(EditSession(day), blocks, 0, false)
-        override suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long): SaveResult {
+        override suspend fun open(day: LocalDate) = OpenedDiary(EditSession(day), blocks, 0, false, title)
+        override suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long, title: String): SaveResult {
             delay(saveDelay)
             if (failSave) throw IOException("模拟磁盘满")
             check(!deleted)
-            this.blocks = blocks; saveCount++
+            this.blocks = blocks; this.title = title; saveCount++
             return SaveResult(revision, true)
         }
         override suspend fun close(session: EditSession) { closed = true }

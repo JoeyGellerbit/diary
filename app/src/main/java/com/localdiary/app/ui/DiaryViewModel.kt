@@ -37,6 +37,7 @@ data class EditorState(
     val savedRevision: Long,
     val exists: Boolean,
     val editing: Boolean,
+    val title: TextFieldValue = TextFieldValue(),
     val saveFailed: Boolean = false,
     val imageBusy: Boolean = false,
     val closing: Boolean = false,
@@ -72,7 +73,8 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
                 val opened = repository.open(day)
                 val blocks = editable(opened.blocks)
                 _editor.value = EditorState(opened.session, blocks, opened.revision, opened.revision,
-                    opened.exists, !opened.exists, focusId = if (opened.exists) null else blocks.first().id)
+                    opened.exists, !opened.exists, title = TextFieldValue(opened.title),
+                    focusId = if (opened.exists) null else blocks.first().id)
                 activeTextId = null
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -87,7 +89,17 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
         }
     }
 
-    fun focused(id: String) { activeTextId = id }
+    fun focused(id: String?) { activeTextId = id }
+
+    fun changeTitle(value: TextFieldValue) {
+        val current = _editor.value ?: return
+        if (!current.editing || current.closing) return
+        val changed = current.title.text != value.text
+        _editor.value = current.copy(title = value,
+            revision = current.revision + if (changed) 1 else 0,
+            saveFailed = if (changed) false else current.saveFailed)
+        if (changed) saves.trySend(Unit)
+    }
 
     fun changeText(id: String, value: TextFieldValue) {
         val current = _editor.value ?: return
@@ -107,7 +119,8 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
             val snapshot = _editor.value ?: return@withLock true
             if (snapshot.savedRevision >= snapshot.revision) return@withLock true
             try {
-                val result = repository.save(snapshot.session, snapshot.blocks.map { it.stored() }, snapshot.revision)
+                val result = repository.save(snapshot.session, snapshot.blocks.map { it.stored() }, snapshot.revision,
+                    snapshot.title.text)
                 val latest = _editor.value
                 if (latest?.session != snapshot.session) return@withLock true
                 _editor.value = latest.copy(savedRevision = result.revision, exists = result.exists, saveFailed = false)

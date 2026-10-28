@@ -2,6 +2,7 @@ package com.localdiary.app.data
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.localdiary.app.images.ImageStore
@@ -42,7 +43,7 @@ class DiaryRepositoryTest {
 
     private fun reopen() {
         database = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), DiaryDatabase::class.java,
-            File(directory, "diary.db").path).build()
+            File(directory, "diary.db").path).addMigrations(DiaryDatabase.MIGRATION_1_2).build()
         repository = DiaryRepository(database, ImageStore(File(directory, "images")))
     }
 
@@ -64,7 +65,73 @@ class DiaryRepositoryTest {
         repository.save(opened.session, listOf(DiaryBlock(text = "记录")), 2)
         repository.save(opened.session, listOf(DiaryBlock()), 3)
         assertTrue(repository.open(day).exists)
-        assertTrue(repository.summaries.first().single().excerpt.isNullOrEmpty())
+        assertTrue(repository.summaries.first().single().title.isEmpty())
+    }
+
+    @Test fun titleOnlyDiarySurvivesReopenAndCanBeClearedWithoutDeletion() = runBlocking {
+        val opened = repository.open(day)
+        repository.save(opened.session, emptyList(), 1, " \n\t")
+        assertTrue(repository.summaries.first().isEmpty())
+        repository.save(opened.session, emptyList(), 2, "待补充的一天")
+        assertEquals("待补充的一天", repository.summaries.first().single().title)
+        database.close(); reopen()
+        val restored = repository.open(day)
+        assertEquals("待补充的一天", restored.title)
+        assertTrue(restored.blocks.isEmpty())
+        repository.save(restored.session, emptyList(), 3, "")
+        assertTrue(repository.open(day).exists)
+        assertEquals("", repository.summaries.first().single().title)
+    }
+
+    @Test fun titleUpdatesPreserveImagesAndRejectStaleRevisionsAndFailedWrites() = runBlocking {
+        val opened = repository.open(day)
+        val image = repository.importImage(opened.session) { ByteArrayInputStream(png()) }
+        val blocks = listOf(DiaryBlock(text = "前文"), DiaryBlock(imageName = image), DiaryBlock(text = "后文"))
+        repository.save(opened.session, blocks, 1, "原标题")
+        val sqlite = database.openHelper.writableDatabase
+        sqlite.execSQL("CREATE TRIGGER fail_title BEFORE UPDATE ON diaries BEGIN SELECT RAISE(ABORT, 'simulated full storage'); END")
+        assertThrows(Exception::class.java) { runBlocking { repository.save(opened.session, blocks, 2, "新标题") } }
+        assertEquals("原标题", database.diaryDao().diary(day.toString())!!.title)
+        assertTrue(repository.images.file(image).isFile)
+        sqlite.execSQL("DROP TRIGGER fail_title")
+        repository.save(opened.session, blocks, 2, "新标题")
+        repository.save(opened.session, blocks, 1, "过期标题")
+        database.close(); reopen()
+        val restored = repository.open(day)
+        assertEquals("新标题", restored.title)
+        assertEquals(blocks, restored.blocks)
+        assertTrue(repository.images.file(image).isFile)
+    }
+
+    @Test fun versionOneMigrationPreservesDatesBlocksAndImageBytes() = runBlocking {
+        database.close()
+        val image = "${UUID.randomUUID()}.image"
+        val bytes = png()
+        File(directory, "images/$image").writeBytes(bytes)
+        SQLiteDatabase.openOrCreateDatabase(File(directory, "diary.db"), null).use { old ->
+            old.execSQL("CREATE TABLE diaries (day TEXT NOT NULL PRIMARY KEY, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, revision INTEGER NOT NULL)")
+            old.execSQL("CREATE TABLE diary_blocks (id TEXT NOT NULL PRIMARY KEY, day TEXT NOT NULL, position INTEGER NOT NULL, text TEXT NOT NULL, imageName TEXT, FOREIGN KEY(day) REFERENCES diaries(day) ON DELETE CASCADE)")
+            old.execSQL("CREATE UNIQUE INDEX index_diary_blocks_day_position ON diary_blocks(day, position)")
+            old.execSQL("INSERT INTO diaries VALUES (?, 1, 2, 3)", arrayOf(day.toString()))
+            old.execSQL("INSERT INTO diary_blocks VALUES ('before', ?, 0, '旧前文', NULL)", arrayOf(day.toString()))
+            old.execSQL("INSERT INTO diary_blocks VALUES ('image', ?, 1, '', ?)", arrayOf(day.toString(), image))
+            old.execSQL("INSERT INTO diary_blocks VALUES ('after', ?, 2, '旧后文', NULL)", arrayOf(day.toString()))
+            old.version = 1
+        }
+        reopen()
+        val migrated = repository.open(day)
+        assertTrue(migrated.exists)
+        assertEquals("", migrated.title)
+        assertEquals(3L, migrated.revision)
+        assertEquals(listOf("旧前文", "", "旧后文"), migrated.blocks.map { it.text })
+        assertArrayEquals(bytes, repository.images.file(image).readBytes())
+        assertEquals(listOf(day.toString()), repository.summaries.first().map { it.day })
+        repository.save(migrated.session, migrated.blocks, 4, "旧日记的新标题")
+        database.close(); reopen()
+        val restored = repository.open(day)
+        assertEquals("旧日记的新标题", restored.title)
+        assertEquals(migrated.blocks, restored.blocks)
+        assertArrayEquals(bytes, repository.images.file(image).readBytes())
     }
 
     @Test fun summariesAndMonthQueriesUseDiaryDateRatherThanCreationTime() = runBlocking {

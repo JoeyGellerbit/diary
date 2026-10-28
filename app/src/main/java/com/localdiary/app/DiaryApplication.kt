@@ -10,7 +10,8 @@ import java.io.File
 class DiaryApplication : Application() {
     val repository: DiaryRepository by lazy {
         DiaryRepository(
-            Room.databaseBuilder(this, DiaryDatabase::class.java, "diary.db").build(),
+            Room.databaseBuilder(this, DiaryDatabase::class.java, "diary.db")
+                .addMigrations(DiaryDatabase.MIGRATION_1_2).build(),
             ImageStore(File(filesDir, "images")),
         )
     }

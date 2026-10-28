@@ -161,7 +161,7 @@ private fun Home(summaries: List<DiarySummary>, loading: Boolean, today: () -> U
                 Card(onClick = { open(LocalDate.parse(summary.day)) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(LocalDate.parse(summary.day).format(dateFormat), style = MaterialTheme.typography.titleMedium)
-                        Text(summary.excerpt?.trim()?.takeIf { it.isNotBlank() } ?: if (summary.hasImages) "图片日记" else "空白日记",
+                        Text(summary.title.trim().ifBlank { "无标题" },
                             maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (summary.hasImages) Text("有图片", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     }
@@ -180,7 +180,7 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
     LaunchedEffect(state.focusId, state.editing) {
         if (state.editing && state.focusId != null) {
             val index = state.blocks.indexOfFirst { it.id == state.focusId }
-            if (index >= 0) listState.animateScrollToItem(index)
+            if (index >= 0) listState.animateScrollToItem(if (index == 0) 0 else index + 1)
         }
     }
     Scaffold(Modifier.imePadding(), topBar = {
@@ -216,6 +216,24 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
     }) { padding ->
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(padding).testTag("diary-content"),
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item(key = "title") {
+                if (state.editing) BasicTextField(state.title, onValueChange = viewModel::changeTitle, enabled = enabled,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("diary-title")
+                        .onFocusChanged { if (it.isFocused) viewModel.focused(null) }
+                        .semantics { contentDescription = "日记标题" },
+                    decorationBox = { input ->
+                        Box {
+                            if (state.title.text.isBlank()) Text("无标题", style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            input()
+                        }
+                    })
+                else Text(state.title.text.trim().ifBlank { "无标题" }, style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.testTag("diary-title"))
+            }
             items(state.blocks, key = { it.id }) { block ->
                 if (block.imageName != null) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

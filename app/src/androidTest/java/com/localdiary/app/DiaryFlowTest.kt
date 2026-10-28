@@ -34,11 +34,15 @@ class DiaryFlowTest {
         compose.onNodeWithText("写今天").performClick()
         compose.waitUntil { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty() }
         if (compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithText("编辑").performClick()
-        compose.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement("今天记录：中文与表情 🌿\n第二段文字")
+        compose.onNodeWithTag("diary-title").performTextReplacement("秋日散步")
+        compose.onNodeWithContentDescription("日记文字").performTextReplacement("今天记录：中文与表情 🌿\n第二段文字")
         compose.activityRule.scenario.recreate()
-        compose.onAllNodes(hasSetTextAction()).onFirst().assertTextContains("第二段文字", substring = true)
+        compose.onNodeWithTag("diary-title").assertTextContains("秋日散步")
+        compose.onNodeWithContentDescription("日记文字").assertTextContains("第二段文字", substring = true)
         compose.onNodeWithText("返回").performClick()
         compose.waitUntil { compose.onAllNodesWithText("写今天").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("秋日散步").assertExists()
+        compose.onNodeWithText("今天记录：中文与表情 🌿\n第二段文字").assertDoesNotExist()
         compose.onNodeWithText("按日期查找").performClick()
         compose.onNodeWithContentDescription("${LocalDate.now()}，已有日记").performScrollTo().performClick()
         compose.onNodeWithText("今天记录：中文与表情 🌿\n第二段文字").assertExists()
@@ -50,7 +54,7 @@ class DiaryFlowTest {
             val bitmap = Bitmap.createBitmap(4000, 3000, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.rgb(75, 126, 91)) }
             val bytes = ByteArrayOutputStream().use { output -> bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output); bitmap.recycle(); output.toByteArray() }
             val image = app.repository.importImage(opened.session) { ByteArrayInputStream(bytes) }
-            app.repository.save(opened.session, opened.blocks + DiaryBlock(imageName = image), opened.revision + 1)
+            app.repository.save(opened.session, opened.blocks + DiaryBlock(imageName = image), opened.revision + 1, opened.title)
             app.repository.close(opened.session)
         }
         compose.onNodeWithText("写今天").performClick()
@@ -119,7 +123,7 @@ class DiaryFlowTest {
         compose.onNodeWithText(longText).assertExists()
         compose.onNodeWithText("编辑").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("diary-content").performScrollToIndex(0)
+        compose.onNodeWithTag("diary-content").performScrollToIndex(1)
         compose.onNode(hasSetTextAction() and hasText(longText)).performTextInputSelection(TextRange(longText.length))
         compose.onNode(hasSetTextAction() and hasText(longText)).performTextInput("，末尾补充")
         compose.onNodeWithText("返回").performClick()
@@ -130,5 +134,66 @@ class DiaryFlowTest {
             assertEquals(longText + "，末尾补充", restored.blocks.first().text)
             app.repository.close(restored.session)
         }
+    }
+
+    @Test fun titleOnlyFailureRetryBlankTitleAndReopen() {
+        val app = compose.activity.application as DiaryApplication
+        assertTrue(app.packageName.endsWith(".debug"))
+        dismissPrivacy()
+        runBlocking {
+            val previous = app.repository.open(LocalDate.now())
+            if (previous.exists) app.repository.delete(previous.session) else app.repository.close(previous.session)
+        }
+        compose.onNodeWithText("写今天").performClick()
+        compose.waitUntil { compose.onAllNodesWithTag("diary-title").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("diary-title").performTextReplacement("只有标题的一天")
+        compose.onNodeWithText("返回").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("写今天").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("只有标题的一天").assertExists().performClick()
+        compose.waitUntil { compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("diary-title").assertTextEquals("只有标题的一天")
+        compose.onNodeWithText("编辑").performClick()
+        app.openOrCreateDatabase("diary.db", 0, null).use { db ->
+            db.execSQL("CREATE TRIGGER fail_title_ui BEFORE UPDATE ON diaries BEGIN SELECT RAISE(ABORT, 'simulated full storage'); END")
+        }
+        try {
+            compose.onNodeWithTag("diary-title").performTextReplacement("重试后的标题")
+            compose.onNodeWithText("返回").performClick()
+            compose.waitUntil { compose.onAllNodesWithText("保存失败 · 重试").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("diary-title").assertTextContains("重试后的标题")
+            saveScreen("title-save-failure")
+        } finally {
+            app.openOrCreateDatabase("diary.db", 0, null).use { it.execSQL("DROP TRIGGER fail_title_ui") }
+        }
+        compose.onNodeWithText("保存失败 · 重试").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("已保存").fetchSemanticsNodes().isNotEmpty() }
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithTag("diary-title").assertTextContains("重试后的标题")
+        saveScreen("title-editor")
+        compose.onNodeWithText("返回").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("写今天").fetchSemanticsNodes().isNotEmpty() }
+        saveScreen("title-home")
+        runBlocking { assertEquals("重试后的标题", app.repository.open(LocalDate.now()).title) }
+        compose.onNodeWithText("重试后的标题").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("编辑").performClick()
+        compose.onNodeWithTag("diary-title").performTextReplacement("  ")
+        compose.onNodeWithText("完成").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("diary-title").assertTextEquals("无标题")
+        compose.onNodeWithText("返回").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("写今天").fetchSemanticsNodes().isNotEmpty() }
+        val today = LocalDate.now()
+        compose.onNode(hasText("无标题") and hasText("${today.year}年${today.monthValue}月${today.dayOfMonth}日")).assertExists()
+        runBlocking { assertTrue(app.repository.open(LocalDate.now()).exists) }
+    }
+
+    private fun saveScreen(name: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+        java.io.File(instrumentation.targetContext.getExternalFilesDir(null), "$name.png").outputStream().use {
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+        bitmap.recycle()
     }
 }
