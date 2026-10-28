@@ -54,3 +54,15 @@ API 35 首轮组件测试曾受模拟器 System UI 无响应对话框遮挡，�
 - 在模拟器将正式包 1.3.0 覆盖升级至 1.3.1，版本 3 数据库的 2 篇日记、6 个内容块及 3 个图片副本在升级前后完全一致，含图片 SHA-256；见 `.local/verification/image-spacing-upgrade-check.json`。
 
 最终专项日志为 `.local/image-spacing-ui26-final.log`，构建日志为 `.local/image-spacing-final-build.log`。安装包 `releases/1.3.1/diary-1.3.1.apk`，versionCode `12`，大小 `9,050,040` 字节，SHA-256 为 `d639a1fb428ff9409bd984c2eedcb4f7fd02ef004e2e55e12a180780045747eb`。用户手机验收待安装确认。
+
+## 1.3.2 纵向单图与页内清晰度
+
+2026-10-28，限制单张纵图的页内高度并保持完整比例，提高日记页缩略图清晰度。原图副本始终按原始字节保存；原来的模糊来自固定最长边降采样后放大，并非导入时重新压缩。新版按显示像素解码，多图仅读取中心显示区域，单图保留全部画面。
+
+- `DiaryRepositoryTest` 共 20 项通过，0 失败。新增长截图的显示尺寸与分配上限、完整缩放、JPEG/PNG/静态 WebP、EXIF 旋转和原图字节不变检查；保留既有持久化和升级回归。本地 RegionDecoder 替身不提供真实裁剪像素，未以替身像素作为画质证据。
+- 在 API 26、360dp 宽、1.3 倍字号下，`ImageGroupTest` 共 5 项通过，0 失败。覆盖纵图高度不超过 360dp、完整保留顶部与底部画面、横图宽度保持原样；三种格式的真实裁剪像素；多图中心裁剪、完整大图与菜单删除重排。
+- 同一长截图按旧的 600 像素最长边方式及新方式渲染，细线对比度检查通过，文字与细线的实际截图已目视核验；见 `.local/verification/image-quality-text-comparison-api26.png`。纵向单图完整缩放截图为 `image-single-portrait-api26.png`。源分辨率不足或文字本身很小的图片仍受实际显示尺寸限制。
+- 发布构建和 lint 通过，0 错误、9 条既有警告。最终包签名、无 INTERNET 权限、备份禁用资源和 ZIP 对齐检查通过；证书与 1.3.1 一致。
+- 实际覆盖安装 1.3.1 → 1.3.2 后，模拟器中版本 3 数据库的 2 篇日记、6 个内容块、3 张图片的字节哈希全部一致；见 `.local/verification/image-quality-upgrade-check.json`。已有图片无需重新插入。
+
+构建日志为 `.local/image-quality-release-build.log`，本地检查为 `.local/image-quality-build.log`，界面结果为 `.local/image-quality-ui26.log`。安装包 `releases/1.3.2/diary-1.3.2.apk`，versionCode `13`，大小 `9,050,044` 字节，SHA-256 为 `9043690847f18cfdb4780a98d3b3ebb5f628084b6b3a437c6e23a96338c9cc74`。本次未连接用户手机，实际效果待安装验收。

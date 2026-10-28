@@ -2,6 +2,17 @@ package com.localdiary.app
 
 import android.graphics.Bitmap
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.graphics.toPixelMap
@@ -12,6 +23,8 @@ import com.localdiary.app.ui.DiaryTheme
 import com.localdiary.app.ui.EditableBlock
 import com.localdiary.app.ui.ImageGroup
 import com.localdiary.app.ui.ImagePreview
+import com.localdiary.app.ui.LocalImageContent
+import com.localdiary.app.ui.localBitmap
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -24,6 +37,126 @@ import org.junit.runner.RunWith
 @OptIn(ExperimentalTestApi::class)
 class ImageGroupTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun croppedStaticFormatsDisplayTheirActualPixels() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.cacheDir, "display-format-test-${System.nanoTime()}")
+        val store = ImageStore(directory)
+        val names = listOf(Bitmap.CompressFormat.PNG, Bitmap.CompressFormat.JPEG, Bitmap.CompressFormat.WEBP).map { format ->
+            val bitmap = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.GREEN) }
+            val bytes = ByteArrayOutputStream().use { output ->
+                bitmap.compress(format, 95, output); bitmap.recycle(); output.toByteArray()
+            }
+            store.import("test") { ByteArrayInputStream(bytes) }
+        }
+        val selected = mutableStateOf(names.first())
+        try {
+            compose.setContent { DiaryTheme {
+                ImageGroup(listOf(EditableBlock(id = selected.value, imageName = selected.value),
+                    EditableBlock(id = "reference", imageName = names.first())), store, false, {}, {})
+            } }
+            for (name in names) {
+                compose.runOnIdle { selected.value = name }
+                compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("日记图片").fetchSemanticsNodes().size == 2 }
+                val pixels = compose.onNodeWithTag("image-cell-$name").captureToImage().toPixelMap()
+                assertTrue(pixels[pixels.width / 2, pixels.height / 2].green > .9f)
+                assertTrue(pixels[pixels.width / 2, pixels.height / 2].red < .1f)
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun pagePreviewPreservesFineTextDetailComparedWithLegacyThumbnail() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.cacheDir, "image-quality-test-${System.nanoTime()}")
+        val store = ImageStore(directory)
+        val blocks = listOf(1440 to 6000, 1440 to 720).mapIndexed { index, (width, height) ->
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.WHITE)
+                val canvas = android.graphics.Canvas(this)
+                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.BLACK; textSize = 80f
+                }
+                canvas.drawText("清晰度对照 0123456789", 40f, height / 2f - 110f, paint)
+                if (index == 0) {
+                    for (x in 0 until width step 8) canvas.drawRect(x.toFloat(), height / 2f - 60,
+                        x + 4f, height / 2f + 60, paint)
+                }
+            }
+            val bytes = ByteArrayOutputStream().use { output ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output); bitmap.recycle(); output.toByteArray()
+            }
+            EditableBlock(imageName = store.import("test") { ByteArrayInputStream(bytes) }, imageGroupId = "quality")
+        }
+        try {
+            compose.setContent { DiaryTheme { Column {
+                Text("旧缩略图（对照）")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    blocks.forEachIndexed { index, block ->
+                        Box(Modifier.weight(1f).testTag("legacy-$index")) {
+                            LocalImageContent(localBitmap(block.imageName!!, store, 600),
+                                Modifier.fillMaxWidth().aspectRatio(2f), ContentScale.Crop)
+                        }
+                    }
+                }
+                Text("修正版：按显示像素加载")
+                ImageGroup(blocks, store, false, {}, {})
+            } } }
+            compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("日记图片").fetchSemanticsNodes().size == 4 }
+            fun detailRange(pixels: androidx.compose.ui.graphics.PixelMap): Float {
+                val values = (pixels.width / 5 until pixels.width * 4 / 5).map { pixels[it, pixels.height / 2].red }
+                return values.maxOrNull()!! - values.minOrNull()!!
+            }
+            val legacy = compose.onNodeWithTag("legacy-0").captureToImage().toPixelMap()
+            val improved = compose.onNodeWithTag("image-cell-${blocks[0].id}").captureToImage().toPixelMap()
+            assertTrue("Fine detail must survive instead of enlarging an undersized thumbnail",
+                detailRange(improved) > detailRange(legacy) + .2f)
+            val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()!!
+            File(context.getExternalFilesDir(null), "image-quality-text-comparison-api${android.os.Build.VERSION.SDK_INT}.png")
+                .outputStream().use { screen.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            screen.recycle()
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun singlePortraitFitsHeightWithoutCroppingAndLandscapeKeepsWidth() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.cacheDir, "portrait-size-test-${System.nanoTime()}")
+        val store = ImageStore(directory)
+        val all = listOf(600 to 2400, 1200 to 600).map { (width, height) ->
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.GREEN)
+                android.graphics.Canvas(this).apply {
+                    drawRect(0f, 0f, width.toFloat(), height / 3f, android.graphics.Paint().apply { color = android.graphics.Color.RED })
+                    drawRect(0f, height * 2f / 3f, width.toFloat(), height.toFloat(), android.graphics.Paint().apply { color = android.graphics.Color.BLUE })
+                }
+            }
+            val bytes = ByteArrayOutputStream().use { output ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output); bitmap.recycle(); output.toByteArray()
+            }
+            EditableBlock(imageName = store.import("test") { ByteArrayInputStream(bytes) }, imageGroupId = "single")
+        }
+        val current = mutableStateOf(listOf(all.first()))
+        try {
+            compose.setContent { DiaryTheme { ImageGroup(current.value, store, true, {}, {}) } }
+            compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("日记图片").fetchSemanticsNodes().size == 1 }
+            val portraitNode = compose.onNodeWithTag("image-cell-${all[0].id}")
+            val portrait = portraitNode.getUnclippedBoundsInRoot()
+            assertTrue((portrait.bottom - portrait.top).value <= 360.5f)
+            assertEquals(.25f, (portrait.right - portrait.left).value / (portrait.bottom - portrait.top).value, .01f)
+            val pixels = portraitNode.captureToImage().toPixelMap()
+            assertTrue(pixels[pixels.width / 2, pixels.height / 6].red > .9f)
+            assertTrue(pixels[pixels.width / 2, pixels.height * 5 / 6].blue > .9f)
+            val portraitScreen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()!!
+            File(context.getExternalFilesDir(null), "image-single-portrait-api${android.os.Build.VERSION.SDK_INT}.png")
+                .outputStream().use { portraitScreen.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            portraitScreen.recycle()
+            compose.runOnIdle { current.value = listOf(all.last()) }
+            compose.waitUntil(10000) { compose.onAllNodesWithContentDescription("日记图片").fetchSemanticsNodes().size == 1 }
+            val landscape = compose.onNodeWithTag("image-cell-${all[1].id}").getUnclippedBoundsInRoot()
+            val group = compose.onNodeWithTag("image-group-single").getUnclippedBoundsInRoot()
+            assertEquals((group.right - group.left).value, (landscape.right - landscape.left).value, .5f)
+            assertEquals(2f, (landscape.right - landscape.left).value / (landscape.bottom - landscape.top).value, .01f)
+        } finally { directory.deleteRecursively() }
+    }
 
     @Test fun shortestImageSetsHeightCenteredCropKeepsFullPreview() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

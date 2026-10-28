@@ -305,6 +305,67 @@ class DiaryRepositoryTest {
         decoded.recycle()
     }
 
+    @Test fun displayDecodeKeepsScreenPixelsAndBoundsLongScreenshotMemory() = runBlocking {
+        val bitmap = Bitmap.createBitmap(1080, 8000, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.GREEN)
+            android.graphics.Canvas(this).apply {
+                drawRect(0f, 0f, 1080f, 2000f, android.graphics.Paint().apply { color = android.graphics.Color.RED })
+                drawRect(0f, 6000f, 1080f, 8000f, android.graphics.Paint().apply { color = android.graphics.Color.BLUE })
+            }
+        }
+        val bytes = ByteArrayOutputStream().use { output ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output); bitmap.recycle(); output.toByteArray()
+        }
+        val opened = repository.open(day)
+        val name = repository.importImage(opened.session) { ByteArrayInputStream(bytes) }
+        val cropped = repository.images.decodeForDisplay(name, 640, 320, crop = true)
+        assertTrue(cropped.width >= 640 && cropped.height >= 320)
+        assertTrue(cropped.allocationByteCount <= 1280 * 640 * 4)
+        // 本地 RegionDecoder 替身不解码像素，实际裁剪画面由设备测试核验。
+        cropped.recycle()
+        val fitted = repository.images.decodeForDisplay(name, 320, 640, crop = false)
+        assertEquals(1080f / 8000, fitted.width.toFloat() / fitted.height, .001f)
+        assertTrue(fitted.height >= 640)
+        assertEquals(android.graphics.Color.RED, fitted.getPixel(fitted.width / 2, 0))
+        assertEquals(android.graphics.Color.BLUE, fitted.getPixel(fitted.width / 2, fitted.height - 1))
+        fitted.recycle()
+        assertArrayEquals(bytes, repository.images.file(name).readBytes())
+    }
+
+    @Test fun displayDecodeHonorsExifRotationAndRequestedPixelSize() = runBlocking {
+        val source = File(directory, "rotated-display.jpg")
+        val bitmap = Bitmap.createBitmap(3000, 1000, Bitmap.Config.ARGB_8888)
+        source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }; bitmap.recycle()
+        androidx.exifinterface.media.ExifInterface(source).apply {
+            setAttribute(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+        val opened = repository.open(day)
+        val name = repository.importImage(opened.session) { source.inputStream() }
+        assertEquals(1f / 3, repository.images.aspectRatio(name), .001f)
+        val cropped = repository.images.decodeForDisplay(name, 320, 160, crop = true)
+        assertTrue(cropped.width >= 320 && cropped.height >= 160)
+        assertEquals(2f, cropped.width.toFloat() / cropped.height, .01f)
+        cropped.recycle()
+    }
+
+    @Test fun displayCropSupportsAllAcceptedStaticFormats() = runBlocking {
+        val opened = repository.open(day)
+        for (format in listOf(Bitmap.CompressFormat.PNG, Bitmap.CompressFormat.JPEG, Bitmap.CompressFormat.WEBP)) {
+            val bitmap = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.GREEN) }
+            val bytes = ByteArrayOutputStream().use { output ->
+                bitmap.compress(format, 95, output); bitmap.recycle(); output.toByteArray()
+            }
+            val name = repository.importImage(opened.session) { ByteArrayInputStream(bytes) }
+            val decoded = repository.images.decodeForDisplay(name, 320, 160, crop = true)
+            assertTrue(decoded.width >= 320 && decoded.height >= 160)
+            assertEquals(2f, decoded.width.toFloat() / decoded.height, .01f)
+            decoded.recycle()
+            assertArrayEquals(bytes, repository.images.file(name).readBytes())
+        }
+    }
+
     @Test fun insufficientSpaceDuringCopyKeepsThePreviousDiaryAndNoPartialImage() = runBlocking {
         val opened = repository.open(day)
         val image = repository.importImage(opened.session) { ByteArrayInputStream(png()) }

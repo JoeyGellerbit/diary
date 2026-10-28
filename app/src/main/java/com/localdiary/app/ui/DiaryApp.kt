@@ -58,6 +58,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -287,7 +288,8 @@ internal fun LocalImageContent(bitmap: Result<Bitmap>?, modifier: Modifier, cont
     Box(modifier, contentAlignment = Alignment.Center) {
         when {
             bitmap == null -> CircularProgressIndicator(Modifier.size(28.dp))
-            bitmap.isSuccess -> Image(bitmap.getOrThrow().asImageBitmap(), contentDescription = "日记图片", modifier = Modifier.fillMaxSize(), contentScale = contentScale)
+            bitmap.isSuccess -> Image(bitmap.getOrThrow().asImageBitmap(), contentDescription = "日记图片", modifier = Modifier.fillMaxSize(), contentScale = contentScale,
+                filterQuality = FilterQuality.High)
             else -> Text("图片暂时无法读取", modifier = Modifier.padding(24.dp))
         }
     }
