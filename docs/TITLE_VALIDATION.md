@@ -44,3 +44,15 @@ API 35 上的 `DiaryFlowTest` 三项流程均通过：
 - `.local/verification/title-upgrade-after-home.png`、`title-release-home.png`、`title-release-reader-verified.png`：最终正式包升级后、补写标题后首页及阅读页。
 - `.local/verification/titles-before/`、`titles-after-upgrade/`、`titles-after-title/`：三个时点的合成数据库与图片副本。
 - `.local/verification/titles-after-upgrade-check.json`、`titles-after-title-check.json`：日期、图文块及图片哈希比对结果；复核脚本为 `.local/verify-title-upgrade.py`。
+
+## 1.2.2 标题字体与保存后显示修复
+
+用户在 1.2.1 反馈中文标题字体仍与正文相同，且完成编辑后恢复左对齐。根因分别是系统衬线字体可能回退，以及阅读分支仍使用旧标题样式。本次将原始霞鹜文楷 TTF 和许可证打包进 APK，编辑和阅读分支共用内置字体、17sp 和居中样式，正文与首页不变；来源及字体哈希见 [FONTS.md](FONTS.md)。
+
+仅执行相关构建和 `TitleAppearanceTest`，在 API 26、API 35 上各通过 1 项针对性回归。测试实际加载内置字体，比较同一中文的笔画轮廓，核对字体资源、17sp、标题容器相对页面居中和标题像素相对容器居中；覆盖填写标题、点击“完成”、返回重开、页面重建、再次编辑及清空标题。截图已目视核对，API 26 为浅色主题，API 35 为深色主题，均为 1.3 倍字号。
+
+最终正式 APK 从 1.2.1 覆盖安装，实际修改旧合成日记标题为“春风拂面，记录生活!”，点击“完成”后保持楷体、居中与 17sp；强停重开并再次进入编辑后仍一致。APK 中的字体字节与官方原始字体哈希相同，完整授权文件已打包；签名、离线权限、备份资源和对齐检查通过。本次没有重复不相关的全套单元或界面测试。
+
+构建记录：`.local/title-consistency-build.log`、`.local/title-consistency-test-build-final.log`；定向测试：`.local/title-consistency-api26.log`、`.local/title-consistency-api35.log`；截图：`.local/verification/kai-title-*-api26.png`、`kai-title-*-api35.png`、`kai-release-*.png`；APK 检查：`.local/verification/title-consistency-apk-report.json`。交付包与哈希见 [1.2.2 交付说明](../releases/1.2.2/README.md)，等待用户手机验收后归档。
+
+补充页面居中断言后并发复验，API 35 曾在诊断截图的 PixelCopy 步骤超时；关闭另一模拟器后单独重跑完整用例通过，最终 API 35 用例耗时 23.808 秒，API 26 为 19.922 秒。未改动产品代码或跳过断言，原失败日志保留为 `.local/title-consistency-api35-pixelcopy-timeout.log`。

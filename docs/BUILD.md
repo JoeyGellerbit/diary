@@ -39,7 +39,7 @@
 .\scripts\verify-apk.ps1 -ApkPath .\app\build\outputs\apk\release\app-release.apk
 ```
 
-应用标识固定为 `com.localdiary.app`。当前默认版本为 `1.2.1`、versionCode `5`，可覆盖已交付的 1.2.0（versionCode `4`）及更早版本，数据库升级会保留原日记并增加空标题。后续升级时提高 `app/build.gradle.kts` 中的 `versionCode`，沿用版本名规则及同一签名；可用 `-PdiaryVersionCode=6` 临时构建更高版本的升级验证包。手机上直接打开新 APK 覆盖安装，无需卸载。不要通过卸载或清除数据解决升级问题，这会删除日记。调试包标识带 `.debug`，与正式包数据隔离。
+应用标识固定为 `com.localdiary.app`。当前默认版本为 `1.2.2`、versionCode `6`，可覆盖已交付的 1.2.1（versionCode `5`）及更早版本，从旧数据库升级会保留原日记并增加空标题。后续升级时提高 `app/build.gradle.kts` 中的 `versionCode`，沿用版本名规则及同一签名；可用 `-PdiaryVersionCode=7` 临时构建更高版本的升级验证包。手机上直接打开新 APK 覆盖安装，无需卸载。不要通过卸载或清除数据解决升级问题，这会删除日记。调试包标识带 `.debug`，与正式包数据隔离。
 
 构建缓存下载完成后可加 `--offline`。运行、安装和使用应用不需要 Google 服务。表情使用系统字体；清单关闭默认可下载字体初始化器，依据见 [Emoji2 官方说明](https://developer.android.com/develop/ui/views/text-and-emoji/emoji2)。旧系统可能显示不了较新的表情，但保存的 Unicode 文字不变。
 
