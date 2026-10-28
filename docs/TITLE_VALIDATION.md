@@ -20,6 +20,16 @@ API 35 上的 `DiaryFlowTest` 三项流程均通过：
 
 在 API 35、飞行模式、深色主题、945 像素宽 / 420 dpi（360dp）、1.3 倍字号下实际操作并目视检查：标题可编辑、键盘未遮住输入与保存操作；长标题在首页沿用两行上限并省略；无标题及有图标识可见，日期倒序、卡片、入口、字号、颜色和间距保持原有规则。另保留 1080 像素宽的旧版首页截图供升级前后比较。
 
+## 正式包与覆盖升级
+
+交付 [1.2.0 APK](../releases/1.2.0/diary-1.2.0.apk)，versionCode `4`，包内源码提交为 `44090ead31b2af37a01b99c1226b4b040369698b`。SHA-256 为 `fd1d1a73e980c0d689e159fac8b873331b5098fe74b01fc153ef796cff0409d7`，大小 `7,158,748` 字节。`assembleRelease lintRelease` 通过，Lint 为 0 错误、9 条警告。最终包通过签名、INTERNET 权限排除、备份资源和 ZIP 对齐检查；签名证书与 1.1.0 一致。
+
+在 API 35、飞行模式的模拟器中，从已安装的 1.1.0（versionCode `3`）直接执行 `adb install -r` 升级到交付包，没有卸载或清除数据。迁移前后拉取合成日记数据库和图片并比对：3 篇日记的日期及原元数据相同，7 个图文块的标识、正文、位置及图片引用完全相同，2 张图片的 SHA-256 完全相同；数据库版本由 1 升至 2，三个旧标题均为空，首页原摘要位置显示“无标题”。升级前后首页截图已目视核对，原有日期、图标、布局及样式保持一致。
+
+随后通过正式包界面为 2026-10-27 的旧合成日记填写 `Autumn_walk`，完成编辑并返回。强停重开后，首页和阅读页显示该标题；再次拉取并比较，原 3 个日期、7 个图文块和 2 张图片均保持一致。阅读页可显示原文字和图片，点击原图片可打开全屏并返回日记。
+
+本次新功能没有新增 API 26 或用户手机实测结论；历史版本的验收记录不代替本版验证。等待用户实际手机验收后再归档。
+
 ## 可复核证据
 
 本机原始日志与截图位于 Git 忽略目录，不进入 APK：
@@ -30,3 +40,7 @@ API 35 上的 `DiaryFlowTest` 三项流程均通过：
 - `.local/verification/title-debug-home-stable.png`：新版默认宽度首页。
 - `.local/verification/title-small-home.png`、`title-small-edit.png`、`title-small-long-home.png`：360dp、1.3 倍字号及长标题。
 - `.local/verification/title-save-failure.png`、`title-editor.png`：保存失败保留输入与重试后的编辑页。
+- `.local/titles-release.log`、`.local/verification/titles-apk-report.json`：发布构建、Lint、版本、签名、权限及备份资源。
+- `.local/verification/title-upgrade-after-home.png`、`title-release-home.png`、`title-release-reader-verified.png`：最终正式包升级后、补写标题后首页及阅读页。
+- `.local/verification/titles-before/`、`titles-after-upgrade/`、`titles-after-title/`：三个时点的合成数据库与图片副本。
+- `.local/verification/titles-after-upgrade-check.json`、`titles-after-title-check.json`：日期、图文块及图片哈希比对结果；复核脚本为 `.local/verify-title-upgrade.py`。
