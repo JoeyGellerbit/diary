@@ -45,10 +45,12 @@ data class EditorState(
     val focusId: String? = null,
 )
 
-class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
+class DiaryViewModel(private val repository: DiaryGateway, private val currentDate: () -> LocalDate = { LocalDate.now() }) : ViewModel() {
     val summaries = repository.summaries.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val _editor = MutableStateFlow<EditorState?>(null)
     val editor = _editor.asStateFlow()
+    private val _today = MutableStateFlow(currentDate())
+    val today = _today.asStateFlow()
     val loading = MutableStateFlow(false)
     val notice = MutableStateFlow<String?>(null)
     private val saves = Channel<Unit>(Channel.CONFLATED)
@@ -66,12 +68,20 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
         }
     }
 
+    fun openToday() = open(currentDate())
+
     fun open(day: LocalDate) {
         if (loading.value || _editor.value != null) return
         loading.value = true
         viewModelScope.launch {
             try {
                 val opened = repository.open(day)
+                refreshDate()
+                if (!opened.exists && day != today.value) {
+                    repository.close(opened.session)
+                    notice.value = "只能新建今天的日记。"
+                    return@launch
+                }
                 val blocks = editable(opened.blocks)
                 _editor.value = EditorState(opened.session, blocks, opened.revision, opened.revision,
                     opened.exists, !opened.exists, title = TextFieldValue(opened.title),
@@ -85,16 +95,37 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
     }
 
     fun edit() {
+        refreshDate()
         _editor.value?.let { current ->
+            if (current.session.day != today.value || current.closing || current.imageBusy) return
             _editor.value = current.copy(editing = true, focusId = current.blocks.lastOrNull { it.imageName == null }?.id)
         }
     }
 
+    fun refreshDate() {
+        _today.value = currentDate()
+        val current = _editor.value ?: return
+        if (current.editing && current.session.day != today.value) {
+            _editor.value = current.copy(editing = false, focusId = null)
+            activeTextId = null
+            insertionAnchor = null
+            saves.trySend(Unit)
+        }
+    }
+
+    private fun editableState(): EditorState? {
+        refreshDate()
+        return _editor.value?.takeIf { it.editing && !it.closing }
+    }
+
     fun focused(id: String?) { activeTextId = id }
 
+    fun focusHandled(id: String) {
+        _editor.value?.takeIf { it.focusId == id }?.let { _editor.value = it.copy(focusId = null) }
+    }
+
     fun changeTitle(value: TextFieldValue) {
-        val current = _editor.value ?: return
-        if (!current.editing || current.closing) return
+        val current = editableState() ?: return
         val changed = current.title.text != value.text
         _editor.value = current.copy(title = value,
             revision = current.revision + if (changed) 1 else 0,
@@ -103,8 +134,7 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
     }
 
     fun changeText(id: String, value: TextFieldValue) {
-        val current = _editor.value ?: return
-        if (!current.editing || current.closing) return
+        val current = editableState() ?: return
         val old = current.blocks.firstOrNull { it.id == id && it.imageName == null } ?: return
         val changed = old.value.text != value.text
         _editor.value = current.copy(
@@ -177,10 +207,10 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
     }
 
     fun prepareImport(launchPicker: () -> Unit) {
-        val current = _editor.value ?: return
-        if (current.closing || current.imageBusy) return
+        val current = editableState() ?: return
+        if (current.imageBusy) return
         insertionAnchor = current.blocks.firstOrNull { it.id == activeTextId }?.let { it.id to it.value.selection.max }
-        viewModelScope.launch { if (flush()) launchPicker() }
+        viewModelScope.launch { if (flush() && editableState()?.session == current.session) launchPicker() }
     }
 
     fun cancelImport() { insertionAnchor = null }
@@ -188,8 +218,8 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
     fun importImage(openSource: () -> InputStream) = importImages(listOf(openSource))
 
     fun importImages(sources: List<() -> InputStream>) {
-        val current = _editor.value ?: return
-        if (!current.editing || current.imageBusy || current.closing) return
+        val current = editableState() ?: return
+        if (current.imageBusy) return
         if (sources.size !in 1..4) {
             insertionAnchor = null
             notice.value = "每次请选择 1～4 张图片。"
@@ -204,6 +234,7 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
                 val imported = sources.map { source ->
                     EditableBlock(imageName = repository.importImage(current.session, source), imageGroupId = groupId)
                 }
+                refreshDate()
                 val latest = _editor.value?.takeIf { it.session == current.session } ?: return@launch
                 val index = latest.blocks.indexOfFirst { it.id == anchor?.first && it.imageName == null }
                 val result = latest.blocks.toMutableList()
@@ -219,8 +250,8 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
                     result.addAll(imported + trailing)
                 }
                 _editor.value = latest.copy(blocks = result, revision = latest.revision + 1,
-                    imageBusy = false, saveFailed = false, focusId = trailing.id)
-                activeTextId = trailing.id
+                    imageBusy = false, saveFailed = false, focusId = if (latest.editing) trailing.id else null)
+                activeTextId = if (latest.editing) trailing.id else null
                 flush()
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -231,8 +262,8 @@ class DiaryViewModel(private val repository: DiaryGateway) : ViewModel() {
     }
 
     fun removeImage(id: String) {
-        val current = _editor.value ?: return
-        if (!current.editing || current.closing || current.imageBusy) return
+        val current = editableState() ?: return
+        if (current.imageBusy) return
         if (current.blocks.none { it.id == id && it.imageName != null }) return
         val blocks = editable(current.blocks.filterNot { it.id == id }.map { it.stored() })
         _editor.value = current.copy(blocks = blocks, revision = current.revision + 1, saveFailed = false)

@@ -22,11 +22,13 @@ class DiaryViewModelTest {
     private lateinit var gateway: FakeDiary
     private lateinit var viewModel: DiaryViewModel
     private val day = LocalDate.of(2026, 10, 22)
+    private var today = day
 
     @Before fun setUp() {
         Dispatchers.setMain(dispatcher)
         gateway = FakeDiary()
-        viewModel = DiaryViewModel(gateway)
+        today = day
+        viewModel = DiaryViewModel(gateway) { today }
     }
     @After fun tearDown() { Dispatchers.resetMain() }
 
@@ -245,10 +247,118 @@ class DiaryViewModelTest {
         assertFalse(viewModel.editor.value!!.saveFailed)
     }
 
+    @Test fun pastDiaryIsReadableButAllContentMutationsAreRejected() = runTest(dispatcher) {
+        gateway.exists = true
+        gateway.title = "旧标题"
+        gateway.blocks = listOf(DiaryBlock(id = "text", text = "旧正文"), DiaryBlock(id = "image", imageName = "old-image"))
+        viewModel.open(day.minusDays(1)); advanceUntilIdle()
+        assertFalse(viewModel.editor.value!!.editing)
+        val before = viewModel.editor.value!!
+        viewModel.edit()
+        viewModel.changeTitle(TextFieldValue("改标题"))
+        viewModel.changeText("text", TextFieldValue("改正文"))
+        viewModel.removeImage("image")
+        viewModel.importImage { error("must not open") }
+        var pickerOpened = false
+        viewModel.prepareImport { pickerOpened = true }
+        advanceUntilIdle()
+        assertEquals(before, viewModel.editor.value)
+        assertFalse(pickerOpened)
+        assertEquals(0, gateway.importCount)
+        assertEquals(0, gateway.saveCount)
+    }
+
+    @Test fun unrecordedPastDateCannotCreateAnEditor() = runTest(dispatcher) {
+        viewModel.open(day.minusDays(1)); advanceUntilIdle()
+        assertNull(viewModel.editor.value)
+        assertTrue(gateway.closed)
+        assertNotNull(viewModel.notice.value)
+        assertEquals(0, gateway.saveCount)
+    }
+
+    @Test fun midnightStopsEditingAndSavesPreviouslyAcceptedChanges() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val id = viewModel.editor.value!!.blocks.single().id
+        viewModel.changeText(id, TextFieldValue("午夜前输入", TextRange(5), TextRange(2, 5)))
+        viewModel.changeTitle(TextFieldValue("旧日期标题"))
+        today = day.plusDays(1)
+        viewModel.refreshDate()
+        assertFalse(viewModel.editor.value!!.editing)
+        assertNull(viewModel.editor.value!!.focusId)
+        viewModel.edit()
+        viewModel.changeText(id, TextFieldValue("午夜后输入"))
+        viewModel.changeTitle(TextFieldValue("不应保存"))
+        advanceUntilIdle()
+        assertEquals("午夜前输入", gateway.blocks.single().text)
+        assertEquals("旧日期标题", gateway.title)
+        assertEquals(day, gateway.savedDay)
+        assertFalse(viewModel.editor.value!!.editing)
+        assertEquals(TextRange(2, 5), viewModel.editor.value!!.blocks.single().value.composition)
+        assertEquals(today, viewModel.today.value)
+    }
+
+    @Test fun contentMutationRechecksDateWithoutWaitingForAnActivityEvent() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        val id = viewModel.editor.value!!.blocks.single().id
+        viewModel.changeText(id, TextFieldValue("此前输入"))
+        today = day.plusDays(1)
+        viewModel.changeText(id, TextFieldValue("过期修改"))
+        advanceUntilIdle()
+        assertFalse(viewModel.editor.value!!.editing)
+        assertEquals("此前输入", gateway.blocks.single().text)
+    }
+
+    @Test fun midnightSaveFailureCanRetryWithoutUnlockingPastDiary() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        viewModel.changeTitle(TextFieldValue("待保存标题"))
+        gateway.failSave = true
+        today = day.plusDays(1)
+        viewModel.refreshDate(); advanceUntilIdle()
+        assertTrue(viewModel.editor.value!!.saveFailed)
+        assertFalse(viewModel.editor.value!!.editing)
+        assertEquals("待保存标题", viewModel.editor.value!!.title.text)
+        gateway.failSave = false
+        viewModel.retry(); advanceUntilIdle()
+        assertEquals("待保存标题", gateway.title)
+        assertEquals(day, gateway.savedDay)
+        assertFalse(viewModel.editor.value!!.saveFailed)
+        assertFalse(viewModel.editor.value!!.editing)
+    }
+
+    @Test fun latePickerResultCannotImportIntoPastDiary() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        viewModel.changeTitle(TextFieldValue("选图前"))
+        var pickerOpened = false
+        viewModel.prepareImport { pickerOpened = true }; advanceUntilIdle()
+        assertTrue(pickerOpened)
+        today = day.plusDays(1)
+        viewModel.importImage { error("must not open") }; advanceUntilIdle()
+        assertFalse(viewModel.editor.value!!.editing)
+        assertEquals(0, gateway.importCount)
+        assertEquals("选图前", gateway.title)
+    }
+
+    @Test fun importAcceptedBeforeMidnightFinishesSavingWithoutReopeningEditing() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        gateway.importDelay = 600
+        viewModel.importImages(List(2) { { error("unused") } }); runCurrent()
+        assertTrue(viewModel.editor.value!!.imageBusy)
+        today = day.plusDays(1)
+        viewModel.refreshDate(); advanceUntilIdle()
+        assertFalse(viewModel.editor.value!!.editing)
+        assertFalse(viewModel.editor.value!!.imageBusy)
+        assertNull(viewModel.editor.value!!.focusId)
+        assertEquals(2, gateway.blocks.count { it.imageName != null })
+        assertEquals(day, gateway.savedDay)
+    }
+
     private class FakeDiary : DiaryGateway {
         override val summaries = MutableStateFlow(emptyList<DiarySummary>())
         var blocks = emptyList<DiaryBlock>()
         var title = ""
+        var exists = false
+        var savedDay: LocalDate? = null
+        var importDelay = 0L
         var saveDelay = 0L
         var failSave = false
         var failDelete = false
@@ -258,12 +368,13 @@ class DiaryViewModelTest {
         var saveCount = 0
         var closed = false
         var deleted = false
-        override suspend fun open(day: LocalDate) = OpenedDiary(EditSession(day), blocks, 0, false, title)
+        override suspend fun open(day: LocalDate) = OpenedDiary(EditSession(day), blocks, 0, exists, title)
         override suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long, title: String): SaveResult {
             delay(saveDelay)
             if (failSave) throw IOException("模拟磁盘满")
             check(!deleted)
             this.blocks = blocks; this.title = title; saveCount++
+            savedDay = session.day
             return SaveResult(revision, true)
         }
         override suspend fun close(session: EditSession) { closed = true }
@@ -273,6 +384,7 @@ class DiaryViewModelTest {
         }
         override suspend fun importImage(session: EditSession, openSource: () -> InputStream): String {
             importCount++
+            delay(importDelay)
             if (failImport || importCount == failImportAt) throw IOException("模拟读取失败")
             return "fake-image"
         }

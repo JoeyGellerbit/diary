@@ -36,9 +36,9 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 @Composable
-fun CalendarDialog(recorded: Set<LocalDate>, dismiss: () -> Unit, select: (LocalDate) -> Unit) {
-    var yearText by rememberSaveable { mutableStateOf(LocalDate.now().year.toString()) }
-    var monthText by rememberSaveable { mutableStateOf(LocalDate.now().monthValue.toString()) }
+fun CalendarDialog(recorded: Set<LocalDate>, today: LocalDate, dismiss: () -> Unit, select: (LocalDate) -> Unit) {
+    var yearText by rememberSaveable { mutableStateOf(today.year.toString()) }
+    var monthText by rememberSaveable { mutableStateOf(today.monthValue.toString()) }
     val year = yearText.toIntOrNull()?.takeIf { it in 1..9999 }
     val month = monthText.toIntOrNull()?.takeIf { it in 1..12 }
     val showing = if (year != null && month != null) YearMonth.of(year, month) else null
@@ -81,12 +81,15 @@ fun CalendarDialog(recorded: Set<LocalDate>, dismiss: () -> Unit, select: (Local
                                 Box(Modifier.weight(1f).height(56.dp), contentAlignment = Alignment.Center) {
                                     if (day in 1..showing.lengthOfMonth()) {
                                         val date = showing.atDay(day)
-                                        TextButton(onClick = { select(date) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp).semantics {
-                                            contentDescription = "$date${if (date in recorded) "，已有日记" else "，未记录"}"
+                                        val hasDiary = date in recorded
+                                        TextButton(onClick = { select(date) }, enabled = hasDiary,
+                                            contentPadding = PaddingValues(0.dp), modifier = Modifier.size(48.dp).semantics {
+                                            contentDescription = "$date${if (hasDiary) "，已有日记" else "，未记录"}"
                                         }) {
                                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Text(day.toString(), fontSize = 14.sp, lineHeight = 20.sp, color = if (date == LocalDate.now()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                                                if (date in recorded) Text("•", fontSize = 8.sp, lineHeight = 8.sp, color = MaterialTheme.colorScheme.primary)
+                                                Text(day.toString(), fontSize = 14.sp, lineHeight = 20.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (hasDiary) 1f else .38f))
+                                                if (hasDiary) Text("•", fontSize = 8.sp, lineHeight = 8.sp, color = MaterialTheme.colorScheme.primary)
                                             }
                                         }
                                     }
@@ -97,7 +100,7 @@ fun CalendarDialog(recorded: Set<LocalDate>, dismiss: () -> Unit, select: (Local
                 } else Text("请输入有效的年份和月份", modifier = Modifier.padding(16.dp))
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { select(LocalDate.now()) }) { Text("今天") }
+                    TextButton(onClick = { select(today) }, enabled = today in recorded) { Text("今天") }
                     TextButton(onClick = dismiss) { Text("关闭") }
                 }
             }

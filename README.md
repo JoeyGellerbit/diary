@@ -1,6 +1,8 @@
 # 日记
 
-供个人安装使用的安卓本地日记 App，支持每天一篇、独立标题、普通文字与图片交错编辑、自动保存、日期查找及图片预览。首页使用标题预览日记，未填写标题时显示“无标题”，可随时补写。全部内容保存在手机上，应用没有 INTERNET 权限，不使用账号、云服务、统计或广告。
+供个人安装使用的安卓本地日记 App，支持每天一篇、独立标题、普通文字与图片交错编辑、自动保存、日期查找及图片预览。首页使用标题预览日记，未填写标题时显示“无标题”，可在当天补写。全部内容保存在手机上，应用没有 INTERNET 权限，不使用账号、云服务、统计或广告。
+
+仅当天日记可以新建和编辑，标题也只能在当天补写；过去日记可阅读和查看大图，不可修改标题、正文或图片。日期查找中，有日记的日期颜色正常且可点击，未记录日期灰浅且不可选。编辑长文时页面按需跟随光标，手动上滑可停留查看上文，继续输入时再跟随；跨午夜停止旧日期编辑并保存此前输入。
 
 首版不提供备份恢复和应用锁。卸载、清除应用数据或设备损坏可能使日记永久丢失；请使用手机锁屏保护本机内容。
 
@@ -14,6 +16,8 @@
 - `app/src/main/java/com/localdiary/app/images/PhotoSelection.kt`：系统选图约束、版本权限和本地图库读取。
 - `app/src/main/java/com/localdiary/app/ui/PhotoSelection.kt`：选图入口及兼容相册界面。
 - `app/src/main/java/com/localdiary/app/ui/ImageGroup.kt`：图片组排版、长按操作菜单及单张删除入口。
+- `app/src/main/java/com/localdiary/app/ui/CalendarDialog.kt`：仅已有记录可选的日期查找。
+- `app/src/main/java/com/localdiary/app/ui/CursorTextField.kt`：输入光标可见与手动自由滚动。
 - `app/src/test/`：数据持久化和自动保存回归测试。
 - `app/src/androidTest/`：安卓界面、重建和代表数据集验收。
 - `app/schemas/`：数据库 schema，后续升级必须保留数据，不使用破坏性迁移。
@@ -27,6 +31,7 @@
 - [相册选图验证](docs/PHOTO_PICKER_VALIDATION.md)：本次系统选图、授权相册和真机待验范围。
 - [标题功能验证](docs/TITLE_VALIDATION.md)：标题保存、旧数据迁移、首页预览及界面回归。
 - [图片组功能验证](docs/IMAGE_GROUP_VALIDATION.md)：批量选图、组内排版、长按删除和旧数据保留验证。
+- [日期与编辑滚动验证](docs/DATE_EDITOR_VALIDATION.md)：未记录日期禁用、过去日记禁止编辑、跨日保存和光标跟随验证。
 - [1.0.0 交付说明](releases/1.0.0/README.md)：APK、哈希与版本对应关系。
 - [1.1.0 交付说明](releases/1.1.0/README.md)：系统照片选择、授权相册兼容及覆盖升级 APK。
 - [1.2.0 交付说明](releases/1.2.0/README.md)：独立标题、首页标题预览及保留旧日记的覆盖升级 APK。
@@ -38,6 +43,7 @@
 - [1.3.0 交付说明](releases/1.3.0/README.md)：每次最多四张的批量插图、自适应排版和长按浮动菜单删除。
 - [1.3.1 交付说明](releases/1.3.1/README.md)：缩小图文间距，图片组等高居中裁剪，大图保留完整内容。
 - [1.3.2 交付说明](releases/1.3.2/README.md)：单张纵图完整缩小，提高日记页图片和截图文字的清晰度。
+- [1.4.0 交付说明](releases/1.4.0/README.md)：日期查找仅选已有日记、仅当天编辑和长文光标跟随。
 
 所有开发工具和缓存集中在被 Git 忽略的 `.local/`，不属于 APK 运行依赖。功能通过必要验证后分别提交 Git，不自动 push。
 

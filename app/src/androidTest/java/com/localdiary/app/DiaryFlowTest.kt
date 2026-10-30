@@ -2,7 +2,6 @@ package com.localdiary.app
 
 import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -95,7 +94,7 @@ class DiaryFlowTest {
         if (compose.onAllNodesWithText("知道了").fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithText("知道了").performClick()
     }
 
-    @Test fun crossYearLookupAndLargeDiaryRemainUsable() {
+    @Test fun crossYearLookupAndLargePastDiaryRemainReadable() {
         val app = compose.activity.application as DiaryApplication
         assertTrue(app.packageName.endsWith(".debug"))
         dismissPrivacy()
@@ -124,19 +123,20 @@ class DiaryFlowTest {
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement("2024")
         compose.onAllNodes(hasSetTextAction()).onLast().performTextReplacement("6")
         compose.onNodeWithContentDescription("2024-06-16，已有日记").performScrollTo().performClick()
-        compose.waitUntil { compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil { compose.onAllNodesWithTag("diary-content").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(longText).assertExists()
-        compose.onNodeWithText("编辑").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithTag("diary-content").performScrollToIndex(1)
-        compose.onNode(hasSetTextAction() and hasText(longText)).performTextInputSelection(TextRange(longText.length))
-        compose.onNode(hasSetTextAction() and hasText(longText)).performTextInput("，末尾补充")
+        compose.onNodeWithText("编辑").assertDoesNotExist()
+        compose.onNodeWithText("插入图片").assertDoesNotExist()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onNodeWithTag("diary-content").performScrollToIndex(2)
+        compose.onAllNodesWithContentDescription("日记图片").onFirst().performClick()
+        compose.onNodeWithText("返回日记").performClick()
         compose.onNodeWithText("返回").performClick()
         compose.waitUntil { compose.onAllNodesWithText("写今天").fetchSemanticsNodes().isNotEmpty() }
         runBlocking {
             val restored = app.repository.open(largeDay)
             assertEquals(10, restored.blocks.count { it.imageName != null })
-            assertEquals(longText + "，末尾补充", restored.blocks.first().text)
+            assertEquals(longText, restored.blocks.first().text)
             app.repository.close(restored.session)
         }
     }

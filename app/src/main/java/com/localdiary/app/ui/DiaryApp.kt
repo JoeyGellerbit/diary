@@ -53,8 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -96,6 +94,7 @@ private const val PrivacyText = "日记文字和图片仅保存在本机，应�
 @Composable
 fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     val editor by viewModel.editor.collectAsStateWithLifecycle()
+    val today by viewModel.today.collectAsStateWithLifecycle()
     val summaries by viewModel.summaries.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
@@ -116,15 +115,15 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     BackHandler(enabled = editor != null) { viewModel.back() }
 
     if (editor == null) {
-        Home(summaries, loading, { viewModel.open(LocalDate.now()) }, { showCalendar = true }, { showPrivacy = true }, viewModel::open)
+        Home(summaries, loading, viewModel::openToday, { showCalendar = true }, { showPrivacy = true }, viewModel::open)
     } else {
-        Editor(editor!!, images, viewModel, onImage = { preview = it }, removeImage = viewModel::removeImage,
+        Editor(editor!!, today, images, viewModel, onImage = { preview = it }, removeImage = viewModel::removeImage,
             delete = { confirmDelete = true }, addImage = {
                 viewModel.prepareImport(selectPhoto)
             })
     }
 
-    if (showCalendar) CalendarDialog(summaries.map { LocalDate.parse(it.day) }.toSet(),
+    if (showCalendar) CalendarDialog(summaries.map { LocalDate.parse(it.day) }.toSet(), today,
         dismiss = { showCalendar = false }, select = { showCalendar = false; viewModel.open(it) })
     if (showPrivacy) AlertDialog(onDismissRequest = {
         showPrivacy = false; preferences.edit().putBoolean("privacy_seen", true).apply()
@@ -176,12 +175,11 @@ private fun Home(summaries: List<DiarySummary>, loading: Boolean, today: () -> U
 }
 
 @Composable
-private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewModel, onImage: (String) -> Unit,
+private fun Editor(state: EditorState, today: LocalDate, images: ImageStore, viewModel: DiaryViewModel, onImage: (String) -> Unit,
     removeImage: (String) -> Unit, delete: () -> Unit, addImage: () -> Unit) {
     var showMenu by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val enabled = state.editing && !state.closing && !state.imageBusy
-    val bodyLineHeight = with(LocalDensity.current) { 28.sp.toDp() }
     val bodyLineSpacing = with(LocalDensity.current) { (28 - 17).sp.toDp() }
     val content = remember(state.blocks, state.editing) {
         editorItems(state.blocks.filter { state.editing || it.imageName != null || it.value.text.isNotEmpty() })
@@ -200,8 +198,10 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
                 Text(state.session.day.format(DateTimeFormatter.ofPattern("EEEE", Locale.SIMPLIFIED_CHINESE)),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             }
-            TextButton(onClick = { if (state.editing) viewModel.finishEditing() else viewModel.edit() }, enabled = !state.closing && !state.imageBusy) {
-                Text(if (state.editing) "完成" else "编辑")
+            if (state.session.day == today) {
+                TextButton(onClick = { if (state.editing) viewModel.finishEditing() else viewModel.edit() }, enabled = !state.closing && !state.imageBusy) {
+                    Text(if (state.editing) "完成" else "编辑")
+                }
             }
             Box {
                 TextButton(onClick = { showMenu = true }, enabled = state.exists && !state.closing && !state.imageBusy) { Text("更多") }
@@ -251,17 +251,10 @@ private fun Editor(state: EditorState, images: ImageStore, viewModel: DiaryViewM
                 if (block.imageName != null) {
                     ImageGroup(item, images, enabled, onImage, removeImage)
                 } else if (state.editing) {
-                    val focus = remember(block.id) { FocusRequester() }
-                    LaunchedEffect(state.focusId, enabled) { if (enabled && state.focusId == block.id) focus.requestFocus() }
-                    BasicTextField(block.value, onValueChange = { viewModel.changeText(block.id, it) }, enabled = enabled,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 28.sp, color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = bodyLineHeight).focusRequester(focus)
-                            .onFocusChanged { if (it.isFocused) viewModel.focused(block.id) }.testTag("diary-text-${block.id}")
-                            .semantics { contentDescription = "日记文字" },
-                        decorationBox = { input ->
-                            Box { if (block.value.text.isEmpty()) Text("记录这一天…", fontSize = 17.sp, lineHeight = 28.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); input() }
-                        })
+                    CursorTextField(block.value, onValueChange = { viewModel.changeText(block.id, it) }, enabled = enabled,
+                        requestFocus = state.focusId == block.id, onFocusHandled = { viewModel.focusHandled(block.id) },
+                        onFocused = { viewModel.focused(block.id) }, scrollInteractions = listState.interactionSource,
+                        modifier = Modifier.testTag("diary-text-${block.id}").semantics { contentDescription = "日记文字" })
                 } else if (block.value.text.isNotEmpty()) Text(block.value.text, fontSize = 17.sp, lineHeight = 28.sp,
                     modifier = Modifier.testTag("diary-text-${block.id}"))
             }
