@@ -126,7 +126,7 @@ class DiaryFlowTest {
         compose.waitUntil { compose.onAllNodesWithTag("diary-content").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(longText).assertExists()
         compose.onNodeWithText("编辑").assertDoesNotExist()
-        compose.onNodeWithText("插入图片").assertDoesNotExist()
+        compose.onNodeWithContentDescription("插入图片").assertDoesNotExist()
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
         compose.onNodeWithTag("diary-content").performScrollToIndex(2)
         compose.onAllNodesWithContentDescription("日记图片").onFirst().performClick()

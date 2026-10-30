@@ -114,7 +114,7 @@ class DiaryDateAccessTest {
     private fun assertReadOnly() {
         compose.waitUntil { compose.onAllNodesWithTag("diary-content").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("编辑").assertDoesNotExist()
-        compose.onNodeWithText("插入图片").assertDoesNotExist()
+        compose.onNodeWithContentDescription("插入图片").assertDoesNotExist()
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
     }
 

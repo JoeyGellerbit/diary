@@ -36,6 +36,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -65,6 +67,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -181,6 +184,7 @@ private fun Editor(state: EditorState, today: LocalDate, images: ImageStore, vie
     val listState = rememberLazyListState()
     val enabled = state.editing && !state.closing && !state.imageBusy
     val bodyLineSpacing = with(LocalDensity.current) { (28 - 17).sp.toDp() }
+    val cursorBottomGap = with(LocalDensity.current) { EditorCursorBottomGap.toDp() }
     val content = remember(state.blocks, state.editing) {
         editorItems(state.blocks.filter { state.editing || it.imageName != null || it.value.text.isNotEmpty() })
     }
@@ -212,19 +216,28 @@ private fun Editor(state: EditorState, today: LocalDate, images: ImageStore, vie
         }
     }, bottomBar = {
         Surface(tonalElevation = 2.dp) {
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                if (state.saveFailed) TextButton(onClick = viewModel::retry) { Text("保存失败 · 重试", color = MaterialTheme.colorScheme.error) }
-                else Text(when {
-                    state.imageBusy -> "正在导入图片…"
-                    state.revision > state.savedRevision || state.closing -> "保存中…"
-                    else -> "已保存"
-                }, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (state.editing) Button(onClick = addImage, enabled = enabled) { Text("插入图片") }
+            Box(Modifier.navigationBarsPadding()) {
+                Row(Modifier.fillMaxWidth().testTag("editor-toolbar")
+                    .padding(horizontal = 16.dp, vertical = if (state.editing) 0.dp else 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    if (state.saveFailed) TextButton(onClick = viewModel::retry) { Text("保存失败 · 重试", color = MaterialTheme.colorScheme.error) }
+                    else Text(when {
+                        state.imageBusy -> "正在导入图片…"
+                        state.revision > state.savedRevision || state.closing -> "保存中…"
+                        else -> "已保存"
+                    }, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (state.editing) IconButton(onClick = addImage, enabled = enabled, modifier = Modifier.size(48.dp)) {
+                        Icon(painterResource(R.drawable.ic_insert_image), contentDescription = "插入图片",
+                            tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = .38f),
+                            modifier = Modifier.size(24.dp))
+                    }
+                }
             }
         }
     }) { padding ->
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(padding).testTag("diary-content"),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(bodyLineSpacing)) {
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp,
+                bottom = 16.dp + if (state.editing) cursorBottomGap else 0.dp), verticalArrangement = Arrangement.spacedBy(bodyLineSpacing)) {
             item(key = "title") {
                 val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = DiaryTitleFont,
                     fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, textAlign = TextAlign.Center,

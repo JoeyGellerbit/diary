@@ -25,12 +25,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.first
+
+internal val EditorCursorBottomGap = 28.sp * 1.5f
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -51,6 +54,7 @@ internal fun CursorTextField(
     val dragged = scrollInteractions.collectIsDraggedAsState()
     val keyboardBottom = WindowInsets.ime.getBottom(LocalDensity.current)
     val lineHeight = with(LocalDensity.current) { 28.sp.toDp() }
+    val bottomGap = with(LocalDensity.current) { EditorCursorBottomGap.toPx() }
 
     LaunchedEffect(requestFocus, enabled) {
         if (requestFocus && enabled) {
@@ -63,7 +67,8 @@ internal fun CursorTextField(
         if (!enabled || !focused || dragged.value) return@LaunchedEffect
         withFrameNanos { }
         val layout = snapshotFlow { textLayout }.first { it?.layoutInput?.text?.text == value.text }!!
-        bringIntoView.bringIntoView(layout.getCursorRect(value.selection.end))
+        val cursor = layout.getCursorRect(value.selection.end)
+        bringIntoView.bringIntoView(Rect(cursor.left, cursor.top, cursor.right, cursor.bottom + bottomGap))
     }
     BasicTextField(value, onValueChange = onValueChange, enabled = enabled,
         textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 28.sp,

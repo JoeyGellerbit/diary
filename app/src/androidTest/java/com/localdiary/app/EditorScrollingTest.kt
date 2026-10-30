@@ -8,6 +8,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.sp
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -48,12 +49,20 @@ class EditorScrollingTest {
         compose.onNodeWithText("写今天").performClick()
         compose.waitUntil { compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("编辑").performClick()
+        val imageButton = compose.onNodeWithContentDescription("插入图片").assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithText("插入图片").assertDoesNotExist()
+        val imageButtonBounds = imageButton.getUnclippedBoundsInRoot()
+        assertTrue("Image button bounds: $imageButtonBounds", (imageButtonBounds.right - imageButtonBounds.left).value >= 47.5f &&
+            (imageButtonBounds.bottom - imageButtonBounds.top).value >= 47.5f)
+        val toolbarBounds = compose.onNodeWithTag("editor-toolbar").getUnclippedBoundsInRoot()
+        assertTrue("Editor toolbar should fit a compact touch row", (toolbarBounds.bottom - toolbarBounds.top).value <= 48.5f)
         val field = compose.onNodeWithTag("diary-text-scroll-long")
         compose.waitUntil { compose.onAllNodesWithTag("diary-text-scroll-long").fetchSemanticsNodes().isNotEmpty() }
         field.performTextInputSelection(TextRange(longText.length))
         field.performTextInput("\n末尾继续输入")
         compose.waitUntil(10000) { ViewCompat.getRootWindowInsets(compose.activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
         assertCursorVisible()
+        assertBottomGap()
         saveScreen("cursor-at-end")
 
         repeat(3) { compose.onNodeWithTag("diary-content").performTouchInput { swipeDown(durationMillis = 350) } }
@@ -68,6 +77,7 @@ class EditorScrollingTest {
 
         field.performTextInput("\n回看后继续输入")
         assertCursorVisible()
+        assertBottomGap()
         field.performTextInputSelection(TextRange(8))
         assertCursorVisible()
         field.performTextInput("上文补充")
@@ -115,6 +125,16 @@ class EditorScrollingTest {
         val cursor = cursorRect()
         val viewport = viewport()
         assertTrue("Cursor $cursor outside $viewport", cursor.top >= viewport.top - 2f && cursor.bottom <= viewport.bottom + 2f)
+    }
+
+    private fun assertBottomGap() {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("diary-text-scroll-long")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val lineHeight = with(layouts.single().layoutInput.density) { 28.sp.toPx() }
+        val gap = viewport().bottom - cursorRect().bottom
+        assertTrue("Expected 1–2 lines below cursor, got $gap px for line height $lineHeight",
+            gap >= lineHeight - 2f && gap <= lineHeight * 2f + 2f)
     }
 
     private fun saveScreen(name: String) {
