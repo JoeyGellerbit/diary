@@ -43,7 +43,8 @@ class DiaryRepositoryTest {
 
     private fun reopen() {
         database = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), DiaryDatabase::class.java,
-            File(directory, "diary.db").path).addMigrations(DiaryDatabase.MIGRATION_1_2, DiaryDatabase.MIGRATION_2_3).build()
+            File(directory, "diary.db").path).addMigrations(DiaryDatabase.MIGRATION_1_2, DiaryDatabase.MIGRATION_2_3,
+                DiaryDatabase.MIGRATION_3_4).build()
         repository = DiaryRepository(database, ImageStore(File(directory, "images")))
     }
 

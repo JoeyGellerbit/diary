@@ -101,6 +101,7 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     val summaries by viewModel.summaries.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
+    val legacyNotice by viewModel.legacyImportNotice.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("diary_settings", 0) }
     var showPrivacy by rememberSaveable { mutableStateOf(!preferences.getBoolean("privacy_seen", false)) }
@@ -135,6 +136,19 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     })
     if (notice != null) AlertDialog(onDismissRequest = { viewModel.notice.value = null }, title = { Text("操作未完成") },
         text = { Text(notice!!) }, confirmButton = { TextButton(onClick = { viewModel.notice.value = null }) { Text("知道了") } })
+    if (!showPrivacy && legacyNotice != null) AlertDialog(
+        onDismissRequest = { viewModel.legacyImportNotice.value = null },
+        title = { Text(if (legacyNotice!!.failed) "旧日记未导入" else "旧日记导入结果") },
+        text = { Text(legacyNotice!!.message, modifier = Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = {
+            TextButton(onClick = {
+                if (legacyNotice!!.failed) viewModel.importLegacyDiaries() else viewModel.legacyImportNotice.value = null
+            }) { Text(if (legacyNotice!!.failed) "重试导入" else "知道了") }
+        },
+        dismissButton = {
+            if (legacyNotice!!.failed) TextButton(onClick = { viewModel.legacyImportNotice.value = null }) { Text("稍后重试") }
+        },
+    )
     if (confirmDelete && editor != null) AlertDialog(onDismissRequest = { confirmDelete = false },
         title = { Text("删除这篇日记？") }, text = { Text("将删除${editor!!.session.day.format(dateFormat)}的全部文字和图片。此操作不可恢复。") },
         confirmButton = { TextButton(onClick = { confirmDelete = false; viewModel.delete() }) { Text("确认删除", color = MaterialTheme.colorScheme.error) } },
@@ -202,7 +216,7 @@ private fun Editor(state: EditorState, today: LocalDate, images: ImageStore, vie
                 Text(state.session.day.format(DateTimeFormatter.ofPattern("EEEE", Locale.SIMPLIFIED_CHINESE)),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             }
-            if (state.session.day == today) {
+            if (state.canEdit(today)) {
                 TextButton(onClick = { if (state.editing) viewModel.finishEditing() else viewModel.edit() }, enabled = !state.closing && !state.imageBusy) {
                     Text(if (state.editing) "完成" else "编辑")
                 }

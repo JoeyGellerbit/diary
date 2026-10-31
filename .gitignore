@@ -13,6 +13,7 @@ local.properties
 keystore.properties
 signing.properties
 private-data/
+old_dairy_pic/
 *.db
 *.db-*
 *.sqlite

@@ -119,6 +119,9 @@ class DiaryDateAccessTest {
     }
 
     private fun dismissPrivacy() {
-        if (compose.onAllNodesWithText("知道了").fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithText("知道了").performClick()
+        repeat(2) {
+            compose.waitForIdle()
+            if (compose.onAllNodesWithText("知道了").fetchSemanticsNodes().isNotEmpty()) compose.onNodeWithText("知道了").performClick()
+        }
     }
 }

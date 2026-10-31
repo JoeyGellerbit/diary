@@ -43,7 +43,12 @@ data class EditorState(
     val imageBusy: Boolean = false,
     val closing: Boolean = false,
     val focusId: String? = null,
-)
+    val importedForCorrection: Boolean = false,
+) {
+    fun canEdit(today: LocalDate) = session.day == today || (exists && importedForCorrection)
+}
+
+data class LegacyImportNotice(val message: String, val failed: Boolean = false)
 
 class DiaryViewModel(private val repository: DiaryGateway, private val currentDate: () -> LocalDate = { LocalDate.now() }) : ViewModel() {
     val summaries = repository.summaries.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -53,6 +58,8 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
     val today = _today.asStateFlow()
     val loading = MutableStateFlow(false)
     val notice = MutableStateFlow<String?>(null)
+    val legacyImportNotice = MutableStateFlow<LegacyImportNotice?>(null)
+    private var legacyImportFinished = false
     private val saves = Channel<Unit>(Channel.CONFLATED)
     private val saveMutex = Mutex()
     private var importJob: Job? = null
@@ -70,6 +77,31 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
 
     fun openToday() = open(currentDate())
 
+    fun importLegacyDiaries() {
+        if (legacyImportFinished || loading.value || _editor.value != null) return
+        loading.value = true
+        legacyImportNotice.value = null
+        viewModelScope.launch {
+            try {
+                val result = repository.importLegacyDiaries()
+                legacyImportFinished = true
+                if (result.imported > 0 || result.conflicts.isNotEmpty()) {
+                    legacyImportNotice.value = LegacyImportNotice(buildString {
+                        append("已导入 ${result.imported} 篇旧日记，可按原日期查找。此次导入的日记暂时可编辑和补充图片。")
+                        if (result.conflicts.isNotEmpty()) {
+                            append("\n\n以下日期已有日记，已保留手机原记录，未导入：\n")
+                            append(result.conflicts.joinToString("、"))
+                        }
+                    })
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                legacyImportNotice.value = LegacyImportNotice(
+                    "旧日记尚未导入，手机原记录未覆盖。请检查可用空间后重试。\n错误类型：${error.javaClass.simpleName}", true)
+            } finally { loading.value = false }
+        }
+    }
+
     fun open(day: LocalDate) {
         if (loading.value || _editor.value != null) return
         loading.value = true
@@ -85,7 +117,8 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
                 val blocks = editable(opened.blocks)
                 _editor.value = EditorState(opened.session, blocks, opened.revision, opened.revision,
                     opened.exists, !opened.exists, title = TextFieldValue(opened.title),
-                    focusId = if (opened.exists) null else blocks.first().id)
+                    focusId = if (opened.exists) null else blocks.first().id,
+                    importedForCorrection = opened.importedForCorrection)
                 activeTextId = null
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -97,7 +130,7 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
     fun edit() {
         refreshDate()
         _editor.value?.let { current ->
-            if (current.session.day != today.value || current.closing || current.imageBusy) return
+            if (!current.canEdit(today.value) || current.closing || current.imageBusy) return
             _editor.value = current.copy(editing = true, focusId = current.blocks.lastOrNull { it.imageName == null }?.id)
         }
     }
@@ -105,7 +138,7 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
     fun refreshDate() {
         _today.value = currentDate()
         val current = _editor.value ?: return
-        if (current.editing && current.session.day != today.value) {
+        if (current.editing && !current.canEdit(today.value)) {
             _editor.value = current.copy(editing = false, focusId = null)
             activeTextId = null
             insertionAnchor = null

@@ -44,8 +44,21 @@ data class BlockEntity(
 
 data class DiarySummary(val day: String, val title: String, val hasImages: Boolean)
 
+// 整篇删除后仍保留回执，防止 APK 内原文在下次启动时复活。
+@Entity(tableName = "legacy_import_receipts")
+data class LegacyImportReceipt(@PrimaryKey val day: String, val state: String)
+
 @Dao
 interface DiaryDao {
+    @Query("SELECT * FROM legacy_import_receipts WHERE day = :day")
+    suspend fun legacyReceipt(day: String): LegacyImportReceipt?
+
+    @Insert
+    suspend fun insertLegacyReceipt(receipt: LegacyImportReceipt)
+
+    @Query("UPDATE legacy_import_receipts SET state = 'deleted' WHERE day = :day AND state = 'imported'")
+    suspend fun markLegacyDeleted(day: String)
+
     @Query("SELECT * FROM diaries WHERE day = :day")
     suspend fun diary(day: String): DiaryEntity?
 
@@ -81,11 +94,17 @@ interface DiaryDao {
     suspend fun deleteDiary(day: String)
 }
 
-@Database(entities = [DiaryEntity::class, BlockEntity::class], version = 3, exportSchema = true)
+@Database(entities = [DiaryEntity::class, BlockEntity::class, LegacyImportReceipt::class], version = 4, exportSchema = true)
 abstract class DiaryDatabase : RoomDatabase() {
     abstract fun diaryDao(): DiaryDao
 
     companion object {
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS legacy_import_receipts (day TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL)")
+            }
+        }
+
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE diary_blocks ADD COLUMN imageGroupId TEXT")

@@ -39,7 +39,11 @@
 .\scripts\verify-apk.ps1 -ApkPath .\app\build\outputs\apk\release\app-release.apk
 ```
 
-应用标识固定为 `com.localdiary.app`。当前默认版本为 `1.4.1`、versionCode `15`，可覆盖已交付的 1.4.0（versionCode `14`）及更早版本；数据库保持版本 3，保留旧日记、标题、图文顺序和图片副本，旧图作为独立单图组显示。后续升级时提高 `app/build.gradle.kts` 中的 `versionCode`，沿用版本名规则及同一签名；可用 `-PdiaryVersionCode=16` 临时构建更高版本的升级验证包。手机上直接打开新 APK 覆盖安装，无需卸载。不要通过卸载或清除数据解决升级问题，这会删除日记。调试包标识带 `.debug`，与正式包数据隔离。
+应用标识固定为 `com.localdiary.app`。当前默认版本为 `1.4.2-import`、versionCode `16`，可覆盖已交付的 1.4.1（versionCode `15`）及更早版本。数据库由版本 3 非破坏性迁移到 4，只增加旧日记导入回执表，保留既有日记、标题、图文顺序和图片副本。后续升级时提高 `app/build.gradle.kts` 中的 `versionCode`，沿用版本名规则及同一签名；`diaryVersionCode` Gradle 属性仅用于明确需要的版本号覆盖。手机上直接打开新 APK 覆盖安装，无需卸载。不要通过卸载或清除数据解决升级问题，这会删除日记。调试包标识带 `.debug`，与正式包数据隔离。
+
+此次 release 必须具有本机私有文件 `private-data/legacy-import/assets/legacy-diaries.json`，缺失时构建会报错；其中包含用户整理后的日记原文，不能提交 Git。release 只打包该 assets 目录，原截图和核对清单不打入 APK。debug 使用 `app/src/debug/assets/legacy-diaries.json` 的两篇合成记录，方便测试且不包含真实日记。真实截图位于 `old_dairy_pic/`，与 `private-data/`、APK 一同被 Git 忽略。
+
+导入回执与日记在同一事务落库；修改、清空、整篇删除后都不会被随包原文覆盖或重新导入。恢复 1.4.1 编辑权限的后续版本尚未制作，必须等用户明确通知后再实施，并保留数据库、回执及图片目录，不能回退数据库版本或通过重装恢复权限。
 
 构建缓存下载完成后可加 `--offline`。运行、安装和使用应用不需要 Google 服务。表情使用系统字体；清单关闭默认可下载字体初始化器，依据见 [Emoji2 官方说明](https://developer.android.com/develop/ui/views/text-and-emoji/emoji2)。旧系统可能显示不了较新的表情，但保存的 Unicode 文字不变。
 
@@ -52,4 +56,4 @@
 .\gradlew.bat connectedDebugAndroidTest
 ```
 
-界面测试只操作 `.debug` 包，使用合成记录；正式包和真实日记不要用于测试。API 26 与 API 35 的 AOSP 模拟器验证记录、用户真机验收反馈及参考步骤见交付验收文档。Room 后续改表必须新增非破坏性迁移并保留历史 schema。
+自动界面测试只操作 `.debug` 包，使用合成记录。此次正式包覆盖升级在独立新建模拟器中进行，升级前只放入一篇合成记录，升级后核对实际随包数据；不操作用户手机数据。API 26 与 API 35 的 AOSP 模拟器验证记录、用户真机验收反馈及参考步骤见交付验收文档。Room 后续改表必须新增非破坏性迁移并保留历史 schema。

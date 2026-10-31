@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        diaryViewModel.importLegacyDiaries()
         setContent {
             DiaryTheme {
                 DiaryApp(diaryViewModel, (application as DiaryApplication).repository.images)
