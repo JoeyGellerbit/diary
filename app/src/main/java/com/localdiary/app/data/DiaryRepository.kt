@@ -21,12 +21,11 @@ data class DiaryBlock(
 
 data class EditSession(val day: LocalDate, val token: String = UUID.randomUUID().toString())
 data class OpenedDiary(val session: EditSession, val blocks: List<DiaryBlock>, val revision: Long, val exists: Boolean,
-    val title: String = "", val importedForCorrection: Boolean = false)
+    val title: String = "")
 data class SaveResult(val revision: Long, val exists: Boolean)
 
 interface DiaryGateway {
     val summaries: Flow<List<DiarySummary>>
-    suspend fun importLegacyDiaries(): LegacyImportResult = LegacyImportResult()
     suspend fun open(day: LocalDate): OpenedDiary
     suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long, title: String = ""): SaveResult
     suspend fun delete(session: EditSession)
@@ -37,36 +36,11 @@ interface DiaryGateway {
 class DiaryRepository(
     private val database: DiaryDatabase,
     val images: ImageStore,
-    private val legacySource: (() -> InputStream)? = null,
 ) : DiaryGateway {
     private val dao = database.diaryDao()
     private val sessions = mutableMapOf<LocalDate, String>()
     private var recovered = false
     override val summaries = dao.observeSummaries()
-
-    override suspend fun importLegacyDiaries(): LegacyImportResult = mutate {
-        val source = legacySource ?: return@mutate LegacyImportResult()
-        val entries = readLegacyDiaries(source())
-        database.withTransaction {
-            var imported = 0
-            val conflicts = mutableListOf<String>()
-            for (entry in entries) {
-                val day = entry.day.toString()
-                if (dao.legacyReceipt(day) != null) continue
-                if (dao.diary(day) != null) {
-                    dao.insertLegacyReceipt(LegacyImportReceipt(day, "conflict"))
-                    conflicts += day
-                } else {
-                    val now = System.currentTimeMillis()
-                    dao.insertDiary(DiaryEntity(day, now, now, 1, entry.title))
-                    dao.insertBlocks(listOf(BlockEntity(UUID.randomUUID().toString(), day, 0, entry.text, null)))
-                    dao.insertLegacyReceipt(LegacyImportReceipt(day, "imported"))
-                    imported++
-                }
-            }
-            LegacyImportResult(imported, conflicts)
-        }
-    }
 
     private suspend fun <T> mutate(action: suspend () -> T): T = withContext(Dispatchers.IO) {
         images.mutex.withLock {
@@ -80,12 +54,12 @@ class DiaryRepository(
 
     override suspend fun open(day: LocalDate): OpenedDiary = mutate {
         val session = EditSession(day)
-        val (entry, blocks, receipt) = database.withTransaction {
-            Triple(dao.diary(day.toString()), dao.blocks(day.toString()), dao.legacyReceipt(day.toString()))
+        val (entry, blocks) = database.withTransaction {
+            dao.diary(day.toString()) to dao.blocks(day.toString())
         }
         sessions[day] = session.token
         OpenedDiary(session, blocks.map { DiaryBlock(it.id, it.text, it.imageName, it.imageGroupId) }, entry?.revision ?: 0, entry != null,
-            entry?.title.orEmpty(), entry != null && receipt?.state == "imported")
+            entry?.title.orEmpty())
     }
 
     suspend fun datesInMonth(month: YearMonth): List<LocalDate> = withContext(Dispatchers.IO) {
@@ -127,10 +101,7 @@ class DiaryRepository(
 
     override suspend fun delete(session: EditSession) = mutate {
         checkActive(session)
-        database.withTransaction {
-            dao.deleteDiary(session.day.toString())
-            dao.markLegacyDeleted(session.day.toString())
-        }
+        database.withTransaction { dao.deleteDiary(session.day.toString()) }
         sessions.remove(session.day)
         images.release(session.token)
         collectUnusedImages()

@@ -13,7 +13,6 @@ class DiaryApplication : Application() {
             Room.databaseBuilder(this, DiaryDatabase::class.java, "diary.db")
                 .addMigrations(DiaryDatabase.MIGRATION_1_2, DiaryDatabase.MIGRATION_2_3, DiaryDatabase.MIGRATION_3_4).build(),
             ImageStore(File(filesDir, "images")),
-            legacySource = { assets.open("legacy-diaries.json") },
         )
     }
 }

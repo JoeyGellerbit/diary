@@ -352,54 +352,11 @@ class DiaryViewModelTest {
         assertEquals(day, gateway.savedDay)
     }
 
-    @Test fun importedPastDiaryKeepsExistingEditingAndSavingRulesAcrossDateChanges() = runTest(dispatcher) {
-        gateway.exists = true
-        gateway.importedForCorrection = true
-        gateway.blocks = listOf(DiaryBlock(id = "text", text = "旧正文"))
-        viewModel.open(day.minusDays(1)); advanceUntilIdle()
-        assertFalse(viewModel.editor.value!!.editing)
-        viewModel.edit()
-        viewModel.changeTitle(TextFieldValue("校正标题"))
-        viewModel.changeText("text", TextFieldValue("校正正文\n\n第二段"))
-        today = day.plusDays(1)
-        viewModel.refreshDate()
-        assertTrue(viewModel.editor.value!!.editing)
-        gateway.failSave = true
-        viewModel.back(); advanceUntilIdle()
-        assertTrue(viewModel.editor.value!!.saveFailed)
-        gateway.failSave = false
-        viewModel.retry(); advanceUntilIdle()
-        viewModel.importImage { error("fake source") }; advanceUntilIdle()
-        assertEquals(1, gateway.importCount)
-        assertEquals("校正标题", gateway.title)
-        assertEquals("校正正文\n\n第二段", gateway.blocks.first().text)
-        assertEquals(day.minusDays(1), gateway.savedDay)
-        val image = viewModel.editor.value!!.blocks.first { it.imageName != null }
-        viewModel.removeImage(image.id); advanceUntilIdle()
-        assertTrue(gateway.blocks.none { it.imageName != null })
-    }
-
-    @Test fun failedLegacyImportCanRetryWithoutClaimingSuccess() = runTest(dispatcher) {
-        gateway.failLegacy = true
-        viewModel.importLegacyDiaries(); advanceUntilIdle()
-        assertTrue(viewModel.legacyImportNotice.value!!.failed)
-        assertFalse(viewModel.loading.value)
-        gateway.failLegacy = false
-        viewModel.importLegacyDiaries(); advanceUntilIdle()
-        assertFalse(viewModel.legacyImportNotice.value!!.failed)
-        assertTrue(viewModel.legacyImportNotice.value!!.message.contains("2 篇"))
-        viewModel.importLegacyDiaries(); advanceUntilIdle()
-        assertEquals(2, gateway.legacyAttempts)
-    }
-
     private class FakeDiary : DiaryGateway {
         override val summaries = MutableStateFlow(emptyList<DiarySummary>())
         var blocks = emptyList<DiaryBlock>()
         var title = ""
         var exists = false
-        var importedForCorrection = false
-        var failLegacy = false
-        var legacyAttempts = 0
         var savedDay: LocalDate? = null
         var importDelay = 0L
         var saveDelay = 0L
@@ -411,12 +368,7 @@ class DiaryViewModelTest {
         var saveCount = 0
         var closed = false
         var deleted = false
-        override suspend fun open(day: LocalDate) = OpenedDiary(EditSession(day), blocks, 0, exists, title, importedForCorrection)
-        override suspend fun importLegacyDiaries(): LegacyImportResult {
-            legacyAttempts++
-            if (failLegacy) throw IOException("模拟导入失败")
-            return LegacyImportResult(2)
-        }
+        override suspend fun open(day: LocalDate) = OpenedDiary(EditSession(day), blocks, 0, exists, title)
         override suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long, title: String): SaveResult {
             delay(saveDelay)
             if (failSave) throw IOException("模拟磁盘满")

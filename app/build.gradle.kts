@@ -21,8 +21,8 @@ android {
         applicationId = "com.localdiary.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.gradleProperty("diaryVersionCode").orNull?.toInt() ?: 16
-        versionName = "1.4.2-import"
+        versionCode = providers.gradleProperty("diaryVersionCode").orNull?.toInt() ?: 17
+        versionName = "1.4.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -55,7 +55,6 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    sourceSets.getByName("release").assets.srcDir(rootProject.file("private-data/legacy-import/assets"))
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
@@ -78,14 +77,6 @@ android {
 
 tasks.matching { it.name == "packageRelease" }.configureEach {
     doFirst { check(releasePropertiesFile.isFile) { "请先运行 scripts/create-release-key.ps1 配置本机 release 签名。" } }
-}
-
-tasks.matching { it.name == "mergeReleaseAssets" }.configureEach {
-    doFirst {
-        check(rootProject.file("private-data/legacy-import/assets/legacy-diaries.json").isFile) {
-            "缺少本次旧日记数据 private-data/legacy-import/assets/legacy-diaries.json，不能制作临时补录包。"
-        }
-    }
 }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
