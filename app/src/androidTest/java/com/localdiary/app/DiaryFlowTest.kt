@@ -154,6 +154,7 @@ class DiaryFlowTest {
         compose.onNodeWithTag("diary-title").performTextReplacement("只有标题的一天")
         compose.onNodeWithText("返回").performClick()
         compose.waitUntil { compose.onAllNodesWithText("写今天").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("diary-list").performScrollToNode(hasTestTag("home-diary-${LocalDate.now()}"))
         compose.onNodeWithText("只有标题的一天").assertExists().performClick()
         compose.waitUntil { compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("diary-title").assertTextEquals("只有标题的一天")

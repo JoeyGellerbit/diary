@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -107,6 +108,8 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     var showCalendar by rememberSaveable { mutableStateOf(false) }
     var preview by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    val homeListState = rememberLazyListState()
+    var homeReturnDay by rememberSaveable { mutableStateOf<String?>(null) }
     val selectPhoto = rememberPhotoSelection(
         onSelected = { uris -> viewModel.importImages(uris.map { uri ->
             { context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取图片") }
@@ -117,8 +120,17 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
 
     BackHandler(enabled = editor != null) { viewModel.back() }
 
+    LaunchedEffect(editor == null, loading, summaries, homeReturnDay) {
+        val day = homeReturnDay
+        if (editor == null && !loading && day != null) {
+            val index = summaries.indexOfFirst { it.day == day }
+            if (index >= 0) homeListState.scrollToItem(index)
+            homeReturnDay = null
+        }
+    }
+
     if (editor == null) {
-        Home(summaries, loading, viewModel::openToday, { showCalendar = true }, { showPrivacy = true }, viewModel::open)
+        Home(summaries, loading, homeListState, viewModel::openToday, { showCalendar = true }, { showPrivacy = true }, viewModel::open)
     } else {
         Editor(editor!!, today, images, viewModel, onImage = { preview = it }, removeImage = viewModel::removeImage,
             delete = { confirmDelete = true }, addImage = {
@@ -127,7 +139,11 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     }
 
     if (showCalendar) CalendarDialog(summaries.map { LocalDate.parse(it.day) }.toSet(), today,
-        dismiss = { showCalendar = false }, select = { showCalendar = false; viewModel.open(it) })
+        dismiss = { showCalendar = false }, select = {
+            showCalendar = false
+            homeReturnDay = it.toString()
+            viewModel.open(it)
+        })
     if (showPrivacy) AlertDialog(onDismissRequest = {
         showPrivacy = false; preferences.edit().putBoolean("privacy_seen", true).apply()
     }, title = { Text("关于你的日记") }, text = { Text(PrivacyText, modifier = Modifier.verticalScroll(rememberScrollState())) }, confirmButton = {
@@ -143,7 +159,7 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
 }
 
 @Composable
-private fun Home(summaries: List<DiarySummary>, loading: Boolean, today: () -> Unit, calendar: () -> Unit,
+private fun Home(summaries: List<DiarySummary>, loading: Boolean, listState: LazyListState, today: () -> Unit, calendar: () -> Unit,
     privacy: () -> Unit, open: (LocalDate) -> Unit) {
     Scaffold(floatingActionButton = {
         ExtendedFloatingActionButton(onClick = { if (!loading) today() }) { Text("写今天") }
@@ -161,10 +177,11 @@ private fun Home(summaries: List<DiarySummary>, loading: Boolean, today: () -> U
                 Text("从今天开始，记录一点生活。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(onClick = today) { Text("写下第一篇") }
             }
-        } else LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
+        } else LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(padding).testTag("diary-list"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(summaries, key = { it.day }) { summary ->
-                Card(onClick = { open(LocalDate.parse(summary.day)) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                Card(onClick = { open(LocalDate.parse(summary.day)) }, modifier = Modifier.testTag("home-diary-${summary.day}"),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(LocalDate.parse(summary.day).format(dateFormat), style = MaterialTheme.typography.titleMedium)
                         Text(summary.title.trim().ifBlank { "无标题" },
