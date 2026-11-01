@@ -31,6 +31,7 @@
 - `openspec/changes/archive/2026-10-28-add-diary-titles/`：已验收的标题功能及最终加粗方正小标宋简体、20sp 居中样式。
 - `openspec/changes/archive/2026-10-28-add-image-groups-and-context-menu/`：已验收的批量图片组、长按菜单、图文间距、纵向单图和页内清晰度功能，最终交付 1.3.2。
 - `openspec/changes/archive/2026-10-30-improve-date-lookup-and-editor-scrolling/`：已验收的日期查找、仅当天编辑、光标跟随与紧凑工具栏，最终交付 1.4.1。
+- `openspec/changes/archive/2026-11-01-preserve-diary-list-position/`：已验收的返回首页保留列表位置和日期查找返回定位，交付 1.4.4。
 - [构建说明](docs/BUILD.md)：固定工具版本与本地构建方法。
 - [验收记录](docs/VALIDATION.md)：自动测试、模拟器证据及用户手机验收确认。
 - [相册选图验证](docs/PHOTO_PICKER_VALIDATION.md)：本次系统选图、授权相册和真机待验范围。
