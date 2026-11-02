@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,7 +31,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.first
 
@@ -38,8 +39,8 @@ internal val EditorCursorBottomGap = 28.sp * 1.5f
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CursorTextField(
-    value: TextFieldValue,
-    onValueChange: (TextFieldValue) -> Unit,
+    value: TextFieldState,
+    inputTransformation: InputTransformation,
     enabled: Boolean,
     requestFocus: Boolean,
     onFocusHandled: () -> Unit,
@@ -63,24 +64,24 @@ internal fun CursorTextField(
         }
     }
     // Follow editing events, never scroll position or save-state recompositions.
-    LaunchedEffect(value.text, value.selection, focused, enabled, keyboardBottom) {
+    LaunchedEffect(value.text.toString(), value.selection, focused, enabled, keyboardBottom) {
         if (!enabled || !focused || dragged.value) return@LaunchedEffect
         withFrameNanos { }
-        val layout = snapshotFlow { textLayout }.first { it?.layoutInput?.text?.text == value.text }!!
+        val layout = snapshotFlow { textLayout }.first { it?.layoutInput?.text?.text == value.text.toString() }!!
         val cursor = layout.getCursorRect(value.selection.end)
         bringIntoView.bringIntoView(Rect(cursor.left, cursor.top, cursor.right, cursor.bottom + bottomGap))
     }
-    BasicTextField(value, onValueChange = onValueChange, enabled = enabled,
+    BasicTextField(value, inputTransformation = inputTransformation, enabled = enabled,
         textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 28.sp,
             color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        onTextLayout = { textLayout = it },
+        onTextLayout = { textLayout = it() },
         modifier = modifier.fillMaxWidth().heightIn(min = lineHeight).focusRequester(focus)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
             }.bringIntoViewRequester(bringIntoView),
-        decorationBox = { input ->
+        decorator = { input ->
             Box {
                 if (value.text.isEmpty()) Text("记录这一天…", fontSize = 17.sp, lineHeight = 28.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)

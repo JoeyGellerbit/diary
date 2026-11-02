@@ -38,7 +38,7 @@ class DiaryViewModelTest {
         gateway.saveDelay = 600
         viewModel.changeText(id, TextFieldValue("甲"))
         advanceTimeBy(301); runCurrent()
-        viewModel.changeText(id, TextFieldValue("乙"))
+        viewModel.editor.value!!.blocks.single().value.edit { replace(0, length, "乙") }
         advanceTimeBy(601); runCurrent()
         assertTrue(viewModel.editor.value!!.revision > viewModel.editor.value!!.savedRevision)
         advanceUntilIdle()
@@ -46,13 +46,13 @@ class DiaryViewModelTest {
         assertEquals(viewModel.editor.value!!.revision, viewModel.editor.value!!.savedRevision)
     }
 
-    @Test fun titleAndTextShareLatestRevisionAndTitleCompositionDoesNotResave() = runTest(dispatcher) {
+    @Test fun titleAndTextShareLatestRevisionAndTitleSelectionDoesNotResave() = runTest(dispatcher) {
         viewModel.open(day); runCurrent()
         val id = viewModel.editor.value!!.blocks.single().id
         gateway.saveDelay = 600
         viewModel.changeTitle(TextFieldValue("甲"))
         advanceTimeBy(301); runCurrent()
-        viewModel.changeTitle(TextFieldValue("中文标题", TextRange(4), TextRange(0, 4)))
+        viewModel.editor.value!!.title.edit { replace(0, length, "中文标题"); selection = TextRange(4) }
         viewModel.changeText(id, TextFieldValue("共同保存的正文"))
         advanceTimeBy(601); runCurrent()
         assertTrue(viewModel.editor.value!!.revision > viewModel.editor.value!!.savedRevision)
@@ -60,10 +60,9 @@ class DiaryViewModelTest {
         assertEquals("中文标题", gateway.title)
         assertEquals("共同保存的正文", gateway.blocks.single().text)
         val count = gateway.saveCount
-        viewModel.changeTitle(TextFieldValue("中文标题", TextRange(2), TextRange(0, 2)))
+        viewModel.editor.value!!.title.edit { selection = TextRange(2) }
         advanceUntilIdle()
         assertEquals(count, gateway.saveCount)
-        assertEquals(TextRange(0, 2), viewModel.editor.value!!.title.composition)
         assertEquals(TextRange(2), viewModel.editor.value!!.title.selection)
     }
 
@@ -72,7 +71,7 @@ class DiaryViewModelTest {
         gateway.failSave = true
         viewModel.changeTitle(TextFieldValue("保留的标题"))
         viewModel.back(); advanceUntilIdle()
-        assertEquals("保留的标题", viewModel.editor.value!!.title.text)
+        assertEquals("保留的标题", viewModel.editor.value!!.title.text.toString())
         assertTrue(viewModel.editor.value!!.saveFailed)
         assertFalse(gateway.closed)
         gateway.failSave = false
@@ -80,7 +79,7 @@ class DiaryViewModelTest {
         viewModel.back(); advanceUntilIdle()
         assertNull(viewModel.editor.value)
         viewModel.open(day); advanceUntilIdle()
-        assertEquals("保留的标题", viewModel.editor.value!!.title.text)
+        assertEquals("保留的标题", viewModel.editor.value!!.title.text.toString())
     }
 
     @Test fun immediateBackFlushesAndSaveFailureKeepsTheEditorOpen() = runTest(dispatcher) {
@@ -89,7 +88,7 @@ class DiaryViewModelTest {
         gateway.failSave = true
         viewModel.changeText(id, TextFieldValue("没有丢失的输入"))
         viewModel.back(); advanceUntilIdle()
-        assertEquals("没有丢失的输入", viewModel.editor.value!!.blocks.single().value.text)
+        assertEquals("没有丢失的输入", viewModel.editor.value!!.blocks.single().value.text.toString())
         assertTrue(viewModel.editor.value!!.saveFailed)
         assertFalse(gateway.closed)
         gateway.failSave = false
@@ -99,17 +98,27 @@ class DiaryViewModelTest {
         assertTrue(gateway.closed)
     }
 
-    @Test fun selectionAndCompositionUpdatesDoNotStartAnotherSave() = runTest(dispatcher) {
+    @Test fun selectionUpdatesDoNotStartAnotherSave() = runTest(dispatcher) {
         viewModel.open(day); runCurrent()
         val id = viewModel.editor.value!!.blocks.single().id
-        viewModel.changeText(id, TextFieldValue("中文", TextRange(2), TextRange(0, 2)))
+        viewModel.changeText(id, TextFieldValue("中文", TextRange(2)))
         advanceUntilIdle()
         val count = gateway.saveCount
-        viewModel.changeText(id, TextFieldValue("中文", TextRange(1), TextRange(0, 2)))
+        viewModel.editor.value!!.blocks.single().value.edit { selection = TextRange(1) }
         advanceUntilIdle()
         assertEquals(count, gateway.saveCount)
-        assertEquals(TextRange(0, 2), viewModel.editor.value!!.blocks.single().value.composition)
         assertEquals(TextRange(1), viewModel.editor.value!!.blocks.single().value.selection)
+    }
+
+    @Test fun leavingBeforeInputObserverRunsFlushesTheLiveTextStates() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        viewModel.editor.value!!.title.edit { append("即时标题") }
+        viewModel.editor.value!!.blocks.single().value.edit { append("刚确认的语音正文") }
+        viewModel.back()
+        advanceUntilIdle()
+        assertNull(viewModel.editor.value)
+        assertEquals("即时标题", gateway.title)
+        assertEquals("刚确认的语音正文", gateway.blocks.single().text)
     }
 
     @Test fun cursorImageInsertionPreservesBothTextHalvesAndSupportsContinuedTyping() = runTest(dispatcher) {
@@ -144,7 +153,7 @@ class DiaryViewModelTest {
         viewModel.changeText(id, TextFieldValue("仍可访问的内容")); advanceUntilIdle()
         gateway.failDelete = true
         viewModel.delete(); advanceUntilIdle()
-        assertEquals("仍可访问的内容", viewModel.editor.value!!.blocks.single().value.text)
+        assertEquals("仍可访问的内容", viewModel.editor.value!!.blocks.single().value.text.toString())
         assertFalse(viewModel.editor.value!!.closing)
         assertNotNull(viewModel.notice.value)
         gateway.failDelete = false
@@ -152,7 +161,7 @@ class DiaryViewModelTest {
         assertNull(viewModel.editor.value)
     }
 
-    @Test fun selectionEndInsertionAndImageRemovalPreserveTextAndComposition() = runTest(dispatcher) {
+    @Test fun selectionEndInsertionAndImageRemovalPreserveText() = runTest(dispatcher) {
         viewModel.open(day); runCurrent()
         val id = viewModel.editor.value!!.blocks.single().id
         viewModel.changeText(id, TextFieldValue("中文\n表情🌿继续", TextRange(0, 3)))
@@ -162,9 +171,9 @@ class DiaryViewModelTest {
         assertEquals("中文\n", gateway.blocks.first().text)
         assertEquals("表情🌿继续", gateway.blocks.last().text)
         val trailing = viewModel.editor.value!!.blocks.last()
-        viewModel.changeText(trailing.id, trailing.value.copy(composition = TextRange(0, 2)))
+        trailing.value.edit { selection = TextRange(0, 2) }
         advanceUntilIdle()
-        assertEquals(TextRange(0, 2), viewModel.editor.value!!.blocks.last().value.composition)
+        assertEquals(TextRange(0, 2), viewModel.editor.value!!.blocks.last().value.selection)
         val imageId = viewModel.editor.value!!.blocks.first { it.imageName != null }.id
         viewModel.removeImage(imageId); advanceUntilIdle()
         assertEquals("中文\n表情🌿继续", gateway.blocks.single().text)
@@ -279,7 +288,7 @@ class DiaryViewModelTest {
     @Test fun midnightStopsEditingAndSavesPreviouslyAcceptedChanges() = runTest(dispatcher) {
         viewModel.open(day); runCurrent()
         val id = viewModel.editor.value!!.blocks.single().id
-        viewModel.changeText(id, TextFieldValue("午夜前输入", TextRange(5), TextRange(2, 5)))
+        viewModel.changeText(id, TextFieldValue("午夜前输入", TextRange(5)))
         viewModel.changeTitle(TextFieldValue("旧日期标题"))
         today = day.plusDays(1)
         viewModel.refreshDate()
@@ -293,7 +302,7 @@ class DiaryViewModelTest {
         assertEquals("旧日期标题", gateway.title)
         assertEquals(day, gateway.savedDay)
         assertFalse(viewModel.editor.value!!.editing)
-        assertEquals(TextRange(2, 5), viewModel.editor.value!!.blocks.single().value.composition)
+        assertEquals(TextRange(5), viewModel.editor.value!!.blocks.single().value.selection)
         assertEquals(today, viewModel.today.value)
     }
 
@@ -316,7 +325,7 @@ class DiaryViewModelTest {
         viewModel.refreshDate(); advanceUntilIdle()
         assertTrue(viewModel.editor.value!!.saveFailed)
         assertFalse(viewModel.editor.value!!.editing)
-        assertEquals("待保存标题", viewModel.editor.value!!.title.text)
+        assertEquals("待保存标题", viewModel.editor.value!!.title.text.toString())
         gateway.failSave = false
         viewModel.retry(); advanceUntilIdle()
         assertEquals("待保存标题", gateway.title)

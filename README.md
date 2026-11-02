@@ -41,6 +41,7 @@
 - [旧日记补录验证](docs/LEGACY_IMPORT_VALIDATION.md)：截图整理、一次性导入、临时编辑及覆盖升级检查。
 - [结束旧日记补录验证](docs/LEGACY_RESTORE_VALIDATION.md)：恢复 1.4.1 编辑规则并保留已校正内容与补图。
 - [返回位置验证](docs/LIST_POSITION_VALIDATION.md)：列表浏览位置保留、日期查找返回定位、保存失败回归及覆盖升级数据保留。
+- [语音输入验证](docs/VOICE_INPUT_VALIDATION.md)：连续修订、合成中保存、主动重复输入及用户手机待验范围。
 - [1.0.0 交付说明](releases/1.0.0/README.md)：APK、哈希与版本对应关系。
 - [1.1.0 交付说明](releases/1.1.0/README.md)：系统照片选择、授权相册兼容及覆盖升级 APK。
 - [1.2.0 交付说明](releases/1.2.0/README.md)：独立标题、首页标题预览及保留旧日记的覆盖升级 APK。
@@ -57,6 +58,7 @@
 - [1.4.2-import 交付说明](releases/1.4.2-import/README.md)：包含 29 篇旧日记的临时补录 APK。
 - [1.4.3 交付说明](releases/1.4.3/README.md)：结束临时编辑、保留数据的覆盖升级 APK。
 - [1.4.4 交付说明](releases/1.4.4/README.md)：查看日记后返回首页保留浏览位置，日期查找返回时定位到所选日记。
+- [1.4.5 交付说明](releases/1.4.5/README.md)：修正标题和正文的输入法合成状态同步，改善语音连续修订兼容性。
 
 所有开发工具和缓存集中在被 Git 忽略的 `.local/`，不属于 APK 运行依赖。功能通过必要验证后分别提交 Git，不自动 push。
 

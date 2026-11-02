@@ -1,5 +1,9 @@
 package com.localdiary.app.ui
 
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
@@ -24,11 +28,11 @@ import kotlinx.coroutines.sync.withLock
 
 data class EditableBlock(
     val id: String = UUID.randomUUID().toString(),
-    val value: TextFieldValue = TextFieldValue(),
+    val value: TextFieldState = TextFieldState(),
     val imageName: String? = null,
     val imageGroupId: String? = null,
 ) {
-    fun stored() = DiaryBlock(id, value.text, imageName, imageGroupId)
+    fun stored() = DiaryBlock(id, value.text.toString(), imageName, imageGroupId)
 }
 
 data class EditorState(
@@ -38,17 +42,19 @@ data class EditorState(
     val savedRevision: Long,
     val exists: Boolean,
     val editing: Boolean,
-    val title: TextFieldValue = TextFieldValue(),
+    val title: TextFieldState = TextFieldState(),
     val saveFailed: Boolean = false,
     val imageBusy: Boolean = false,
     val closing: Boolean = false,
     val focusId: String? = null,
 )
 
+private data class EditorContent(val title: String, val blocks: List<DiaryBlock>)
+
 class DiaryViewModel(private val repository: DiaryGateway, private val currentDate: () -> LocalDate = { LocalDate.now() }) : ViewModel() {
     val summaries = repository.summaries.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    private val _editor = MutableStateFlow<EditorState?>(null)
-    val editor = _editor.asStateFlow()
+    private val _editor = mutableStateOf<EditorState?>(null)
+    val editor: State<EditorState?> = _editor
     private val _today = MutableStateFlow(currentDate())
     val today = _today.asStateFlow()
     val loading = MutableStateFlow(false)
@@ -58,8 +64,12 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
     private var importJob: Job? = null
     private var insertionAnchor: Pair<String, Int>? = null
     private var activeTextId: String? = null
+    private var recordedContent: EditorContent? = null
 
     init {
+        viewModelScope.launch {
+            snapshotFlow { _editor.value?.let(::content) }.collect { recordInputChanges() }
+        }
         viewModelScope.launch {
             for (ignored in saves) {
                 delay(300)
@@ -83,9 +93,11 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
                     return@launch
                 }
                 val blocks = editable(opened.blocks)
-                _editor.value = EditorState(opened.session, blocks, opened.revision, opened.revision,
-                    opened.exists, !opened.exists, title = TextFieldValue(opened.title),
+                val state = EditorState(opened.session, blocks, opened.revision, opened.revision,
+                    opened.exists, !opened.exists, title = TextFieldState(opened.title, TextRange.Zero),
                     focusId = if (opened.exists) null else blocks.first().id)
+                recordedContent = content(state)
+                _editor.value = state
                 activeTextId = null
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -103,6 +115,7 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
     }
 
     fun refreshDate() {
+        recordInputChanges()
         _today.value = currentDate()
         val current = _editor.value ?: return
         if (current.editing && current.session.day != today.value) {
@@ -126,32 +139,47 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
 
     fun changeTitle(value: TextFieldValue) {
         val current = editableState() ?: return
-        val changed = current.title.text != value.text
-        _editor.value = current.copy(title = value,
-            revision = current.revision + if (changed) 1 else 0,
-            saveFailed = if (changed) false else current.saveFailed)
-        if (changed) saves.trySend(Unit)
+        current.title.edit {
+            replace(0, length, value.text)
+            selection = value.selection
+        }
+        recordInputChanges()
     }
 
     fun changeText(id: String, value: TextFieldValue) {
         val current = editableState() ?: return
-        val old = current.blocks.firstOrNull { it.id == id && it.imageName == null } ?: return
-        val changed = old.value.text != value.text
-        _editor.value = current.copy(
-            blocks = current.blocks.map { if (it.id == id) it.copy(value = value) else it },
-            revision = current.revision + if (changed) 1 else 0,
-            saveFailed = if (changed) false else current.saveFailed,
-        )
-        if (changed) saves.trySend(Unit)
+        val block = current.blocks.firstOrNull { it.id == id && it.imageName == null } ?: return
+        block.value.edit {
+            replace(0, length, value.text)
+            selection = value.selection
+        }
+        recordInputChanges()
+    }
+
+    fun isInputAllowed(): Boolean = _editor.value?.let {
+        it.editing && !it.closing && !it.imageBusy && it.session.day == currentDate()
+    } == true
+
+    private fun content(state: EditorState) = EditorContent(state.title.text.toString(), state.blocks.map { it.stored() })
+
+    private fun recordInputChanges() {
+        val current = _editor.value ?: return
+        val latest = content(current)
+        if (latest == recordedContent) return
+        recordedContent = latest
+        _editor.value = current.copy(revision = current.revision + 1, saveFailed = false)
+        saves.trySend(Unit)
     }
 
     suspend fun flush(): Boolean = saveMutex.withLock {
         while (true) {
+            // Capture input even when leaving before the snapshot observer has run.
+            recordInputChanges()
             val snapshot = _editor.value ?: return@withLock true
             if (snapshot.savedRevision >= snapshot.revision) return@withLock true
             try {
                 val result = repository.save(snapshot.session, snapshot.blocks.map { it.stored() }, snapshot.revision,
-                    snapshot.title.text)
+                    snapshot.title.text.toString())
                 val latest = _editor.value
                 if (latest?.session != snapshot.session) return@withLock true
                 _editor.value = latest.copy(savedRevision = result.revision, exists = result.exists, saveFailed = false)
@@ -173,6 +201,7 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
     }
 
     fun finishEditing() {
+        recordInputChanges()
         val current = _editor.value ?: return
         if (current.closing || current.imageBusy) return
         _editor.value = current.copy(closing = true)
@@ -183,6 +212,7 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
     }
 
     fun back() {
+        recordInputChanges()
         val current = _editor.value ?: return
         if (current.closing) return
         _editor.value = current.copy(closing = true)
@@ -242,15 +272,16 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
                 if (index >= 0) {
                     val text = result[index]
                     val offset = anchor!!.second.coerceIn(0, text.value.text.length)
-                    trailing = EditableBlock(value = TextFieldValue(text.value.text.substring(offset)))
-                    result[index] = text.copy(value = TextFieldValue(text.value.text.substring(0, offset)))
+                    trailing = EditableBlock(value = TextFieldState(text.value.text.substring(offset), TextRange.Zero))
+                    result[index] = text.copy(value = TextFieldState(text.value.text.substring(0, offset), TextRange.Zero))
                     result.addAll(index + 1, imported + trailing)
                 } else {
                     trailing = EditableBlock()
                     result.addAll(imported + trailing)
                 }
-                _editor.value = latest.copy(blocks = result, revision = latest.revision + 1,
+                _editor.value = latest.copy(blocks = result,
                     imageBusy = false, saveFailed = false, focusId = if (latest.editing) trailing.id else null)
+                recordInputChanges()
                 activeTextId = if (latest.editing) trailing.id else null
                 flush()
             } catch (error: Exception) {
@@ -266,8 +297,8 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
         if (current.imageBusy) return
         if (current.blocks.none { it.id == id && it.imageName != null }) return
         val blocks = editable(current.blocks.filterNot { it.id == id }.map { it.stored() })
-        _editor.value = current.copy(blocks = blocks, revision = current.revision + 1, saveFailed = false)
-        saves.trySend(Unit)
+        _editor.value = current.copy(blocks = blocks)
+        recordInputChanges()
     }
 
     fun delete() {
@@ -299,8 +330,8 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
                 result += EditableBlock(block.id, imageName = block.imageName, imageGroupId = block.imageGroupId)
             } else if (result.lastOrNull()?.imageName == null && result.isNotEmpty()) {
                 val previous = result.removeAt(result.lastIndex)
-                result += previous.copy(value = TextFieldValue(previous.value.text + block.text, TextRange(previous.value.text.length)))
-            } else result += EditableBlock(block.id, TextFieldValue(block.text))
+                result += previous.copy(value = TextFieldState(previous.value.text.toString() + block.text, TextRange(previous.value.text.length)))
+            } else result += EditableBlock(block.id, TextFieldState(block.text, TextRange.Zero))
         }
         if (result.isEmpty() || result.last().imageName != null) result += EditableBlock()
         return result

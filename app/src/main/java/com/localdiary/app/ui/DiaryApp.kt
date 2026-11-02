@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -97,7 +99,7 @@ private const val PrivacyText = "日记文字和图片仅保存在本机，应�
 
 @Composable
 fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
-    val editor by viewModel.editor.collectAsStateWithLifecycle()
+    val editor by viewModel.editor
     val today by viewModel.today.collectAsStateWithLifecycle()
     val summaries by viewModel.summaries.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
@@ -200,6 +202,9 @@ private fun Editor(state: EditorState, today: LocalDate, images: ImageStore, vie
     var showMenu by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val enabled = state.editing && !state.closing && !state.imageBusy
+    val inputTransformation = remember(viewModel) {
+        InputTransformation { if (!viewModel.isInputAllowed()) revertAllChanges() }
+    }
     val bodyLineSpacing = with(LocalDensity.current) { (28 - 17).sp.toDp() }
     val cursorBottomGap = with(LocalDensity.current) { EditorCursorBottomGap.toDp() }
     val content = remember(state.blocks, state.editing) {
@@ -259,21 +264,21 @@ private fun Editor(state: EditorState, today: LocalDate, images: ImageStore, vie
                 val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = DiaryTitleFont,
                     fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurface)
-                if (state.editing) BasicTextField(state.title, onValueChange = viewModel::changeTitle, enabled = enabled,
-                    singleLine = true,
+                if (state.editing) BasicTextField(state.title, inputTransformation = inputTransformation, enabled = enabled,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     textStyle = titleStyle,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("diary-title")
                         .onFocusChanged { if (it.isFocused) viewModel.focused(null) }
                         .semantics { contentDescription = "日记标题" },
-                    decorationBox = { input ->
+                    decorator = { input ->
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                             if (state.title.text.isBlank()) Text("无标题", style = titleStyle, modifier = Modifier.fillMaxWidth(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             input()
                         }
                     })
-                else Text(state.title.text.trim().ifBlank { "无标题" }, style = titleStyle,
+                else Text(state.title.text.toString().trim().ifBlank { "无标题" }, style = titleStyle,
                     modifier = Modifier.fillMaxWidth().testTag("diary-title"))
             }
             items(content, key = { it.first().imageGroupId ?: it.first().id }) { item ->
@@ -281,11 +286,11 @@ private fun Editor(state: EditorState, today: LocalDate, images: ImageStore, vie
                 if (block.imageName != null) {
                     ImageGroup(item, images, enabled, onImage, removeImage)
                 } else if (state.editing) {
-                    CursorTextField(block.value, onValueChange = { viewModel.changeText(block.id, it) }, enabled = enabled,
+                    CursorTextField(block.value, inputTransformation = inputTransformation, enabled = enabled,
                         requestFocus = state.focusId == block.id, onFocusHandled = { viewModel.focusHandled(block.id) },
                         onFocused = { viewModel.focused(block.id) }, scrollInteractions = listState.interactionSource,
                         modifier = Modifier.testTag("diary-text-${block.id}").semantics { contentDescription = "日记文字" })
-                } else if (block.value.text.isNotEmpty()) Text(block.value.text, fontSize = 17.sp, lineHeight = 28.sp,
+                } else if (block.value.text.isNotEmpty()) Text(block.value.text.toString(), fontSize = 17.sp, lineHeight = 28.sp,
                     modifier = Modifier.testTag("diary-text-${block.id}"))
             }
         }
