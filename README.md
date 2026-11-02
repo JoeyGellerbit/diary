@@ -32,6 +32,7 @@
 - `openspec/changes/archive/2026-10-28-add-image-groups-and-context-menu/`：已验收的批量图片组、长按菜单、图文间距、纵向单图和页内清晰度功能，最终交付 1.3.2。
 - `openspec/changes/archive/2026-10-30-improve-date-lookup-and-editor-scrolling/`：已验收的日期查找、仅当天编辑、光标跟随与紧凑工具栏，最终交付 1.4.1。
 - `openspec/changes/archive/2026-11-01-preserve-diary-list-position/`：已验收的返回首页保留列表位置和日期查找返回定位，交付 1.4.4。
+- `openspec/changes/archive/2026-11-02-fix-voice-composition-sync/`：已验收的语音输入合成状态兼容修复，交付 1.4.5。
 - [构建说明](docs/BUILD.md)：固定工具版本与本地构建方法。
 - [验收记录](docs/VALIDATION.md)：自动测试、模拟器证据及用户手机验收确认。
 - [相册选图验证](docs/PHOTO_PICKER_VALIDATION.md)：本次系统选图、授权相册和真机待验范围。
@@ -41,7 +42,7 @@
 - [旧日记补录验证](docs/LEGACY_IMPORT_VALIDATION.md)：截图整理、一次性导入、临时编辑及覆盖升级检查。
 - [结束旧日记补录验证](docs/LEGACY_RESTORE_VALIDATION.md)：恢复 1.4.1 编辑规则并保留已校正内容与补图。
 - [返回位置验证](docs/LIST_POSITION_VALIDATION.md)：列表浏览位置保留、日期查找返回定位、保存失败回归及覆盖升级数据保留。
-- [语音输入验证](docs/VOICE_INPUT_VALIDATION.md)：连续修订、合成中保存、主动重复输入及用户手机待验范围。
+- [语音输入验证](docs/VOICE_INPUT_VALIDATION.md)：连续修订、合成中保存、主动重复输入及用户手机验收反馈。
 - [1.0.0 交付说明](releases/1.0.0/README.md)：APK、哈希与版本对应关系。
 - [1.1.0 交付说明](releases/1.1.0/README.md)：系统照片选择、授权相册兼容及覆盖升级 APK。
 - [1.2.0 交付说明](releases/1.2.0/README.md)：独立标题、首页标题预览及保留旧日记的覆盖升级 APK。

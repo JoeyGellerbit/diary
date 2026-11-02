@@ -64,8 +64,10 @@ API 26 模拟器先安装并启动正式 `1.4.4`，获取基线后以 `adb insta
 
 本机证据位于被 Git 忽略的 `.local/voice-input-validation/`：`view-model-tests.xml`、`state-build.log`、`state-release-build.log`、`state-title-api26.log`、`state-ui-api26.log`、`state-ui-api35.log`、`apk-report.json`、`baseline-state.json`、`upgraded-state.json` 及代表截图。旧输入方式的快速修订失败记录位于 `fixed-ui.log`；最终通过记录以 `state-*` 为准。APK 哈希见 [交付说明](../releases/1.4.5/README.md)。
 
-## 用户手机待验
+## 用户手机验收
 
-没有连接荣耀手机或安装搜狗输入法，自动验证使用 Compose 提供的真实 Android `InputConnection` 接口发送合成命令，不包含搜狗的语音服务、网络或模型内部逻辑。模拟器测试通过不能证明已消除用户手机上的全部重复场景。
+用户于 2026-11-02 回复“ok了，问题已解决，可以归档了”，确认搜狗语音输入的重复问题已解决，并同意归档本次修复。
 
-请直接覆盖安装 `1.4.5`，保留原有日记；在正文和标题分别试用搜狗语音，特别观察边说边改、停顿后修订及长段口述。如果仍有重复，记录搜狗版本、系统版本、所在输入框，以及重复时哪些段落仍带下划线，便于继续定位。等待用户实际使用确认后再归档 OpenSpec。
+开发验证未直接连接荣耀手机或安装搜狗输入法；自动验证使用 Compose 提供的真实 Android `InputConnection` 接口发送合成命令，不包含搜狗的语音服务、网络或模型内部逻辑。真机验收依据为上述用户实际使用反馈。
+
+正式需求已同步到 `daily-diary` 主规格，变更归档至 [2026-11-02-fix-voice-composition-sync](../openspec/changes/archive/2026-11-02-fix-voice-composition-sync/)。
