@@ -16,6 +16,7 @@ import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 data class EditableBlock(
     val id: String = UUID.randomUUID().toString(),
@@ -259,13 +261,20 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
         insertionAnchor = null
         _editor.value = current.copy(imageBusy = true)
         importJob = viewModelScope.launch {
+            val importedNames = mutableListOf<String>()
             try {
                 val groupId = UUID.randomUUID().toString()
                 val imported = sources.map { source ->
-                    EditableBlock(imageName = repository.importImage(current.session, source), imageGroupId = groupId)
+                    val name = repository.importImage(current.session, source)
+                    importedNames += name
+                    EditableBlock(imageName = name, imageGroupId = groupId)
                 }
                 refreshDate()
-                val latest = _editor.value?.takeIf { it.session == current.session } ?: return@launch
+                val latest = _editor.value?.takeIf { it.session == current.session }
+                if (latest == null) {
+                    withContext(NonCancellable) { repository.releasePendingImages(current.session, importedNames) }
+                    return@launch
+                }
                 val index = latest.blocks.indexOfFirst { it.id == anchor?.first && it.imageName == null }
                 val result = latest.blocks.toMutableList()
                 val trailing: EditableBlock
@@ -285,6 +294,7 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
                 activeTextId = if (latest.editing) trailing.id else null
                 flush()
             } catch (error: Exception) {
+                withContext(NonCancellable) { repository.releasePendingImages(current.session, importedNames) }
                 if (error is CancellationException) throw error
                 _editor.value?.takeIf { it.session == current.session }?.let { _editor.value = it.copy(imageBusy = false) }
                 notice.value = "本批图片未插入。请选择可读取的 JPEG、PNG 或静态 WebP，并检查手机可用空间后重试。"

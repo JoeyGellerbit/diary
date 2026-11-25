@@ -172,9 +172,9 @@ class DiaryRepositoryTest {
         assertEquals(listOf(day.minusDays(1), day), repository.datesInMonth(YearMonth.of(2026, 10)))
     }
 
-    @Test fun importedBytesAndBlockOrderRemainAfterSourceDeletionAndReopen() = runBlocking {
+    @Test fun importedImageAndBlockOrderRemainAfterSourceDeletionAndReopen() = runBlocking {
         val source = File(directory, "source.png").apply { writeBytes(png()) }
-        val original = source.readBytes()
+        val originalSize = source.length()
         val opened = repository.open(day)
         val image = repository.importImage(opened.session) { source.inputStream() }
         repository.save(opened.session, listOf(DiaryBlock(text = "前文"), DiaryBlock(imageName = image), DiaryBlock(text = "后文")), 1)
@@ -182,7 +182,13 @@ class DiaryRepositoryTest {
         database.close(); reopen()
         val restored = repository.open(day)
         assertEquals(listOf("前文", "", "后文"), restored.blocks.map { it.text })
-        assertArrayEquals(original, repository.images.file(restored.blocks[1].imageName!!).readBytes())
+        val restoredName = restored.blocks[1].imageName!!
+        assertTrue(repository.images.file(restoredName).length() <= originalSize)
+        val decoded = repository.images.decode(restoredName, 1100)
+        assertEquals(24, decoded.width)
+        assertEquals(32, decoded.height)
+        assertEquals(android.graphics.Color.GREEN, decoded.getPixel(12, 16))
+        decoded.recycle()
     }
 
     @Test fun failedImportDoesNotBreakCommittedDiaryOrLeavePartialFiles() = runBlocking {
@@ -206,11 +212,11 @@ class DiaryRepositoryTest {
     }
 
     @Suppress("DEPRECATION")
-    @Test fun supportedPhotoFormatsRetainOriginalBytes() = runBlocking {
+    @Test fun supportedPhotoFormatsCompressOrKeepSmallerValidCopy() = runBlocking {
         val opened = repository.open(day)
         val blocks = mutableListOf<DiaryBlock>()
         for (format in listOf(Bitmap.CompressFormat.JPEG, Bitmap.CompressFormat.PNG, Bitmap.CompressFormat.WEBP)) {
-            val bitmap = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLUE) }
+            val bitmap = detailedBitmap(640, 480)
             val bytes = ByteArrayOutputStream().use { output ->
                 assertTrue(bitmap.compress(format, 95, output))
                 bitmap.recycle()
@@ -219,7 +225,11 @@ class DiaryRepositoryTest {
             val image = repository.importImage(opened.session) { ByteArrayInputStream(bytes) }
             blocks += DiaryBlock(imageName = image)
             repository.save(opened.session, blocks, blocks.size.toLong())
-            assertArrayEquals(bytes, repository.images.file(image).readBytes())
+            assertTrue(repository.images.file(image).length() <= bytes.size)
+            val decoded = repository.images.decode(image, 1100)
+            assertEquals(640, decoded.width)
+            assertEquals(480, decoded.height)
+            decoded.recycle()
         }
         database.close(); reopen()
         assertEquals(3, repository.open(day).blocks.size)
@@ -246,10 +256,10 @@ class DiaryRepositoryTest {
 
     @Test fun deleteInvalidatesQueuedSavesAndOnlyCleansItsOwnImages() = runBlocking {
         val first = repository.open(day)
-        val image = repository.importImage(first.session) { ByteArrayInputStream(png()) }
+        val image = repository.importImage(first.session) { ByteArrayInputStream(png(android.graphics.Color.GREEN)) }
         repository.save(first.session, listOf(DiaryBlock(imageName = image)), 1)
         val second = repository.open(day.minusDays(1))
-        val otherImage = repository.importImage(second.session) { ByteArrayInputStream(png()) }
+        val otherImage = repository.importImage(second.session) { ByteArrayInputStream(png(android.graphics.Color.BLUE)) }
         repository.save(second.session, listOf(DiaryBlock(imageName = otherImage)), 1)
         repository.delete(first.session)
         assertThrows(IllegalStateException::class.java) {
@@ -262,9 +272,9 @@ class DiaryRepositoryTest {
 
     @Test fun interruptedImportIsReclaimedAfterRestartWithoutLosingCommittedImages() = runBlocking {
         val opened = repository.open(day)
-        val committed = repository.importImage(opened.session) { ByteArrayInputStream(png()) }
+        val committed = repository.importImage(opened.session) { ByteArrayInputStream(png(android.graphics.Color.GREEN)) }
         repository.save(opened.session, listOf(DiaryBlock(imageName = committed)), 1)
-        val uncommitted = repository.importImage(opened.session) { ByteArrayInputStream(png()) }
+        val uncommitted = repository.importImage(opened.session) { ByteArrayInputStream(png(android.graphics.Color.BLUE)) }
         assertTrue(repository.images.file(uncommitted).exists())
         database.close(); reopen()
         repository.open(day)
@@ -327,10 +337,12 @@ class DiaryRepositoryTest {
         val fitted = repository.images.decodeForDisplay(name, 320, 640, crop = false)
         assertEquals(1080f / 8000, fitted.width.toFloat() / fitted.height, .001f)
         assertTrue(fitted.height >= 640)
-        assertEquals(android.graphics.Color.RED, fitted.getPixel(fitted.width / 2, 0))
-        assertEquals(android.graphics.Color.BLUE, fitted.getPixel(fitted.width / 2, fitted.height - 1))
+        val topColor = fitted.getPixel(fitted.width / 2, 0)
+        val bottomColor = fitted.getPixel(fitted.width / 2, fitted.height - 1)
+        assertTrue(android.graphics.Color.red(topColor) > 240 && android.graphics.Color.green(topColor) < 15 && android.graphics.Color.blue(topColor) < 15)
+        assertTrue(android.graphics.Color.blue(bottomColor) > 240 && android.graphics.Color.red(bottomColor) < 15 && android.graphics.Color.green(bottomColor) < 15)
         fitted.recycle()
-        assertArrayEquals(bytes, repository.images.file(name).readBytes())
+        assertTrue(repository.images.file(name).length() < bytes.size)
     }
 
     @Test fun displayDecodeHonorsExifRotationAndRequestedPixelSize() = runBlocking {
@@ -363,7 +375,206 @@ class DiaryRepositoryTest {
             assertTrue(decoded.width >= 320 && decoded.height >= 160)
             assertEquals(2f, decoded.width.toFloat() / decoded.height, .01f)
             decoded.recycle()
-            assertArrayEquals(bytes, repository.images.file(name).readBytes())
+            assertTrue(repository.images.file(name).length() <= bytes.size)
+        }
+    }
+
+    @Test fun highResCameraPhotoAndLongScreenshotCompressWhilePreservingClarity() = runBlocking {
+        val cameraFile = File(directory, "camera-12mp.jpg")
+        val cameraBitmap = detailedBitmap(4000, 3000)
+        cameraFile.outputStream().use { cameraBitmap.compress(Bitmap.CompressFormat.JPEG, 98, it) }
+        cameraBitmap.recycle()
+        androidx.exifinterface.media.ExifInterface(cameraFile).apply {
+            setAttribute(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+        val opened = repository.open(day)
+        val cameraName = repository.importImage(opened.session) { cameraFile.inputStream() }
+        val storedCamera = repository.images.file(cameraName)
+        assertTrue(storedCamera.length() < cameraFile.length() / 2)
+        assertEquals(0.75f, repository.images.aspectRatio(cameraName), .01f)
+        val decodedCamera = repository.images.decode(cameraName, 2048)
+        assertEquals(1536, decodedCamera.width)
+        assertEquals(2048, decodedCamera.height)
+        decodedCamera.recycle()
+
+        val longBitmap = detailedBitmap(1440, 6000)
+        val longPngBytes = ByteArrayOutputStream().use { out ->
+            longBitmap.compress(Bitmap.CompressFormat.PNG, 100, out); longBitmap.recycle(); out.toByteArray()
+        }
+        val longName = repository.importImage(opened.session) { ByteArrayInputStream(longPngBytes) }
+        assertTrue(repository.images.file(longName).length() < longPngBytes.size / 2)
+        val fullWidthCheck = repository.images.decode(longName, 6000)
+        assertEquals(1440, fullWidthCheck.width)
+        assertEquals(6000, fullWidthCheck.height)
+        fullWidthCheck.recycle()
+    }
+
+    @Test fun duplicateImagesShareSingleFileUntilLastReferenceIsDeleted() = runBlocking {
+        val sourceBytes = ByteArrayOutputStream().use { out ->
+            val bitmap = detailedBitmap(800, 600)
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); bitmap.recycle(); out.toByteArray()
+        }
+        val first = repository.open(day)
+        val firstName = repository.importImage(first.session) { ByteArrayInputStream(sourceBytes) }
+        repository.save(first.session, listOf(DiaryBlock(imageName = firstName)), 1)
+        repository.close(first.session)
+
+        val second = repository.open(day.minusDays(1))
+        val secondName = repository.importImage(second.session) { ByteArrayInputStream(sourceBytes) }
+        repository.save(second.session, listOf(DiaryBlock(imageName = secondName)), 1)
+        repository.close(second.session)
+
+        assertEquals(firstName, secondName)
+        val storedFiles = File(directory, "images").listFiles()!!.filter { it.isFile }
+        assertEquals(1, storedFiles.size)
+
+        val reopenFirst = repository.open(day)
+        repository.delete(reopenFirst.session)
+        assertTrue(repository.images.file(secondName).isFile)
+
+        val reopenSecond = repository.open(day.minusDays(1))
+        repository.delete(reopenSecond.session)
+        assertTrue(File(directory, "images").listFiles()!!.none { it.isFile })
+    }
+
+    @Test fun legacyImagesMigrateSafelyPauseWhenEditingAndRespectLowSpace() = runBlocking {
+        val largeUuid = "${UUID.randomUUID()}.image"
+        val dupUuid1 = "${UUID.randomUUID()}.image"
+        val dupUuid2 = "${UUID.randomUUID()}.image"
+        val tinyUuid = "${UUID.randomUUID()}.image"
+
+        val cameraBitmap = detailedBitmap(4000, 3000)
+        val cameraFile = File(directory, "images/$largeUuid").apply {
+            outputStream().use { cameraBitmap.compress(Bitmap.CompressFormat.JPEG, 98, it) }
+        }
+        cameraBitmap.recycle()
+        androidx.exifinterface.media.ExifInterface(cameraFile).apply {
+            setAttribute(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+                androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+
+        val dupBitmap = detailedBitmap(900, 600)
+        val dupBytes = ByteArrayOutputStream().use { out ->
+            dupBitmap.compress(Bitmap.CompressFormat.PNG, 100, out); dupBitmap.recycle(); out.toByteArray()
+        }
+        File(directory, "images/$dupUuid1").writeBytes(dupBytes)
+        File(directory, "images/$dupUuid2").writeBytes(dupBytes)
+        val tinyBytes = png()
+        File(directory, "images/$tinyUuid").writeBytes(tinyBytes)
+
+        val day1 = day
+        val day2 = day.minusDays(1)
+        database.diaryDao().insertDiary(DiaryEntity(day1.toString(), 1, 2, 1, "日1"))
+        database.diaryDao().insertBlocks(listOf(
+            BlockEntity("b1", day1.toString(), 0, "", largeUuid, "g1"),
+            BlockEntity("b2", day1.toString(), 1, "", dupUuid1, "g1"),
+        ))
+        database.diaryDao().insertDiary(DiaryEntity(day2.toString(), 1, 2, 1, "日2"))
+        database.diaryDao().insertBlocks(listOf(
+            BlockEntity("b3", day2.toString(), 0, "", dupUuid2, "g2"),
+            BlockEntity("b4", day2.toString(), 1, "", tinyUuid, "g2"),
+        ))
+        val beforeBytes = File(directory, "images").listFiles()!!.filter { it.isFile }.sumOf { it.length() }
+
+        // Active edit session pauses migration.
+        val openSession = repository.open(day1)
+        assertEquals(0, repository.migrateLegacyImages())
+        repository.close(openSession.session)
+
+        // Low available space keeps original legacy images intact.
+        val lowSpaceRepo = DiaryRepository(database, ImageStore(File(directory, "images")) { 100L })
+        assertEquals(0, lowSpaceRepo.migrateLegacyImages())
+        assertTrue(File(directory, "images/$largeUuid").isFile)
+
+        val migratedCount = repository.migrateLegacyImages()
+        assertEquals(4, migratedCount)
+        assertEquals(0, repository.migrateLegacyImages())
+        val afterFiles = File(directory, "images").listFiles()!!.filter { it.isFile }
+        val afterBytes = afterFiles.sumOf { it.length() }
+        assertEquals(3, afterFiles.size)
+        assertTrue(afterBytes < beforeBytes / 2)
+
+        val d1 = repository.open(day1)
+        val d2 = repository.open(day2)
+        assertEquals(d1.blocks[1].imageName, d2.blocks[0].imageName)
+        assertTrue(repository.images.isCanonicalName(d1.blocks[0].imageName!!))
+        assertEquals(0.75f, repository.images.aspectRatio(d1.blocks[0].imageName!!), .01f)
+        assertTrue(repository.images.file(d2.blocks[1].imageName!!).length() <= tinyBytes.size)
+        repository.close(d1.session)
+        repository.close(d2.session)
+    }
+
+    @Test fun deleteReclaimsDatabaseSpaceWhilePreservingRemainingEntries() = runBlocking {
+        val bigText = "测试存储回收段落 ".repeat(300)
+        for (offset in 0 until 20) {
+            val date = day.minusDays(offset.toLong())
+            val opened = repository.open(date)
+            repository.save(opened.session, List(4) { DiaryBlock(text = "$date-$it-$bigText") }, 1, "标题$offset")
+            repository.close(opened.session)
+        }
+        val dbFile = File(directory, "diary.db")
+        val walFile = File(directory, "diary.db-wal")
+        repository.compactDatabaseIfNeeded(forceCheckpoint = true, vacuumThresholdPages = 1L)
+        val fullSize = dbFile.length() + walFile.length()
+
+        for (offset in 1 until 20) {
+            val opened = repository.open(day.minusDays(offset.toLong()))
+            repository.delete(opened.session)
+        }
+        val shrunkSize = dbFile.length() + walFile.length()
+        assertTrue("Expected DB+WAL to shrink after deletes (before=$fullSize, after=$shrunkSize)", shrunkSize < fullSize / 2)
+        val survivor = repository.open(day)
+        assertTrue(survivor.exists)
+        assertEquals("标题0", survivor.title)
+        assertEquals(4, survivor.blocks.size)
+    }
+
+    @Test fun releasePendingImagesCleansUnreferencedFilesImmediatelyWithoutTouchingCommittedReferences() = runBlocking {
+        val committedSession = repository.open(day.minusDays(1))
+        val sharedBytes = ByteArrayOutputStream().use { out ->
+            val bitmap = detailedBitmap(640, 480)
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); bitmap.recycle(); out.toByteArray()
+        }
+        val sharedName = repository.importImage(committedSession.session) { ByteArrayInputStream(sharedBytes) }
+        repository.save(committedSession.session, listOf(DiaryBlock(imageName = sharedName)), 1)
+        repository.close(committedSession.session)
+
+        val currentSession = repository.open(day)
+        val batchShared = repository.importImage(currentSession.session) { ByteArrayInputStream(sharedBytes) }
+        val uniqueBytes = ByteArrayOutputStream().use { out ->
+            val bitmap = detailedBitmap(720, 480)
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); bitmap.recycle(); out.toByteArray()
+        }
+        val batchUnique = repository.importImage(currentSession.session) { ByteArrayInputStream(uniqueBytes) }
+        assertTrue(repository.images.file(batchUnique).isFile)
+
+        repository.releasePendingImages(currentSession.session, listOf(batchShared, batchUnique))
+        assertTrue(repository.images.file(sharedName).isFile)
+        assertFalse(repository.images.file(batchUnique).exists())
+        repository.close(currentSession.session)
+    }
+
+    private fun detailedBitmap(width: Int, height: Int): Bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+        val canvas = android.graphics.Canvas(this)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.shader = android.graphics.LinearGradient(
+            0f, 0f, width.toFloat(), height.toFloat(),
+            intArrayOf(0xFFE8EEF5.toInt(), 0xFFD4E6D8.toInt(), 0xFFF5E6D3.toInt()),
+            null,
+            android.graphics.Shader.TileMode.CLAMP,
+        )
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        paint.shader = null
+        val step = (height / 24).coerceAtLeast(36)
+        for (y in step until height step step) {
+            paint.color = android.graphics.Color.rgb((y * 17) % 180, (y * 31) % 180, (y * 53) % 180)
+            canvas.drawCircle(((y * 7) % width).toFloat(), y.toFloat(), 18f, paint)
+            paint.color = android.graphics.Color.BLACK
+            paint.textSize = 36f
+            canvas.drawText("清晰度对照 $y 0123456789", 40f, y.toFloat(), paint)
         }
     }
 
@@ -385,8 +596,8 @@ class DiaryRepositoryTest {
         assertEquals("原记录", database.diaryDao().blocks(day.toString()).first().text)
     }
 
-    private fun png(): ByteArray {
-        val bitmap = Bitmap.createBitmap(24, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.GREEN) }
+    private fun png(color: Int = android.graphics.Color.GREEN): ByteArray {
+        val bitmap = Bitmap.createBitmap(24, 32, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
         return ByteArrayOutputStream().use { stream ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
             bitmap.recycle()

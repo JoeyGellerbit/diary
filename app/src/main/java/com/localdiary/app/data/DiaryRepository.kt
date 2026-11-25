@@ -7,8 +7,11 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
@@ -31,24 +34,32 @@ interface DiaryGateway {
     suspend fun delete(session: EditSession)
     suspend fun close(session: EditSession)
     suspend fun importImage(session: EditSession, openSource: () -> InputStream): String
+    suspend fun releasePendingImages(session: EditSession, names: List<String>) {}
 }
 
 class DiaryRepository(
     private val database: DiaryDatabase,
     val images: ImageStore,
+    private val maintenanceScope: CoroutineScope? = null,
 ) : DiaryGateway {
     private val dao = database.diaryDao()
     private val sessions = mutableMapOf<LocalDate, String>()
+    private val maintenanceMutex = Mutex()
     private var recovered = false
     override val summaries = dao.observeSummaries()
 
     private suspend fun <T> mutate(action: suspend () -> T): T = withContext(Dispatchers.IO) {
         images.mutex.withLock {
-            if (!recovered) {
-                images.reconcile(dao.imageReferences().toSet())
-                recovered = true
-            }
+            ensureRecoveredLocked()
             action()
+        }
+    }
+
+    private suspend fun ensureRecoveredLocked() {
+        if (!recovered) {
+            images.reconcile(dao.imageReferences().toSet())
+            images.clearWorkDirectory()
+            recovered = true
         }
     }
 
@@ -72,25 +83,35 @@ class DiaryRepository(
         require(blocks.none { it.imageName != null && it.text.isNotEmpty() })
         val references = blocks.mapNotNull { it.imageName }.toSet()
         references.forEach { require(images.file(it).isFile) { "图片副本不存在，请重试导入" } }
+        var committed = false
         val result = database.withTransaction {
             val old = dao.diary(session.day.toString())
             when {
                 old != null && revision <= old.revision -> SaveResult(old.revision, true)
-                old == null && title.isBlank() && blocks.none { it.imageName != null || it.text.isNotBlank() } -> SaveResult(revision, false)
+                old == null && title.isBlank() && blocks.none { it.imageName != null || it.text.isNotBlank() } -> {
+                    committed = true
+                    SaveResult(revision, false)
+                }
                 else -> {
+                    committed = true
                     val now = System.currentTimeMillis()
                     if (old == null) dao.insertDiary(DiaryEntity(session.day.toString(), now, now, revision, title))
                     else dao.updateDiary(session.day.toString(), now, revision, title)
-                    dao.deleteBlocks(session.day.toString())
-                    dao.insertBlocks(blocks.mapIndexed { position, block ->
+                    val newEntities = blocks.mapIndexed { position, block ->
                         BlockEntity(block.id, session.day.toString(), position, block.text, block.imageName, block.imageGroupId)
-                    })
+                    }
+                    if (dao.blocks(session.day.toString()) != newEntities) {
+                        dao.deleteBlocks(session.day.toString())
+                        dao.insertBlocks(newEntities)
+                    }
                     SaveResult(revision, true)
                 }
             }
         }
-        images.committed(references)
-        collectUnusedImages()
+        if (committed) {
+            images.release(session.token)
+            collectUnusedImages()
+        }
         result
     }
 
@@ -99,18 +120,119 @@ class DiaryRepository(
         images.import(session.token, openSource)
     }
 
+    override suspend fun releasePendingImages(session: EditSession, names: List<String>) {
+        if (names.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            images.mutex.withLock {
+                ensureRecoveredLocked()
+                images.release(session.token, names)
+                collectUnusedImages()
+            }
+        }
+    }
+
     override suspend fun delete(session: EditSession) = mutate {
         checkActive(session)
         database.withTransaction { dao.deleteDiary(session.day.toString()) }
         sessions.remove(session.day)
         images.release(session.token)
         collectUnusedImages()
+        if (sessions.isEmpty()) compactDatabaseLocked(forceCheckpoint = true, vacuumThresholdPages = 1L)
     }
 
-    override suspend fun close(session: EditSession) = mutate {
-        if (sessions[session.day] == session.token) sessions.remove(session.day)
-        images.release(session.token)
-        collectUnusedImages()
+    override suspend fun close(session: EditSession) {
+        var idle = false
+        mutate {
+            if (sessions[session.day] == session.token) sessions.remove(session.day)
+            images.release(session.token)
+            collectUnusedImages()
+            idle = sessions.isEmpty()
+        }
+        if (idle) {
+            maintenanceScope?.launch { runStartupMaintenance() }
+        }
+    }
+
+    suspend fun runStartupMaintenance() {
+        migrateLegacyImages()
+        compactDatabaseIfNeeded(forceCheckpoint = true)
+    }
+
+    suspend fun migrateLegacyImages(): Int = withContext(Dispatchers.IO) {
+        maintenanceMutex.withLock {
+            var migrated = 0
+            val skipped = mutableSetOf<String>()
+            while (true) {
+                val nextLegacy = images.mutex.withLock {
+                    ensureRecoveredLocked()
+                    if (sessions.isNotEmpty()) return@withLock null
+                    dao.imageReferences().distinct().firstOrNull { name ->
+                        name !in skipped && !images.isCanonicalName(name)
+                    }
+                } ?: break
+
+                val prepared = images.prepareMigration(nextLegacy)
+                if (prepared == null) {
+                    skipped += nextLegacy
+                    continue
+                }
+
+                var committed = false
+                try {
+                    committed = images.mutex.withLock {
+                        if (sessions.isNotEmpty()) return@withLock false
+                        if (nextLegacy !in dao.imageReferences()) return@withLock false
+                        if (!images.installMigrationTarget(prepared)) return@withLock false
+                        database.withTransaction {
+                            dao.replaceImageName(prepared.oldName, prepared.newName)
+                        }
+                        collectUnusedImages()
+                        true
+                    }
+                } finally {
+                    prepared.stagedFile.delete()
+                }
+                if (committed) {
+                    migrated++
+                } else {
+                    if (sessions.isNotEmpty()) break
+                    skipped += nextLegacy
+                }
+            }
+            images.mutex.withLock {
+                if (sessions.isEmpty()) images.clearWorkDirectory()
+            }
+            migrated
+        }
+    }
+
+    suspend fun compactDatabaseIfNeeded(forceCheckpoint: Boolean = false, vacuumThresholdPages: Long = 8L) {
+        withContext(Dispatchers.IO) {
+            maintenanceMutex.withLock {
+                images.mutex.withLock {
+                    if (sessions.isEmpty()) compactDatabaseLocked(forceCheckpoint, vacuumThresholdPages)
+                }
+            }
+        }
+    }
+
+    private fun compactDatabaseLocked(forceCheckpoint: Boolean, vacuumThresholdPages: Long) {
+        val db = database.openHelper.writableDatabase
+        if (db.inTransaction()) return
+        try {
+            if (forceCheckpoint) {
+                db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+            }
+            val freelistCount = db.query("PRAGMA freelist_count").use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+            }
+            if (freelistCount >= vacuumThresholdPages) {
+                db.execSQL("VACUUM")
+                db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+            }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+        }
     }
 
     private suspend fun collectUnusedImages() {

@@ -131,7 +131,7 @@ class DiaryViewModelTest {
         assertTrue(pickerOpened)
         viewModel.importImage { error("fake gateway does not open the source") }; advanceUntilIdle()
         assertEquals(listOf("上午散步", "", "下午读书"), gateway.blocks.map { it.text })
-        assertEquals("fake-image", gateway.blocks[1].imageName)
+        assertEquals("fake-image-1", gateway.blocks[1].imageName)
         val trailing = viewModel.editor.value!!.blocks.last().id
         viewModel.changeText(trailing, TextFieldValue("下午读书，天气很好。")); advanceUntilIdle()
         assertEquals("下午读书，天气很好。", gateway.blocks.last().text)
@@ -237,6 +237,7 @@ class DiaryViewModelTest {
         assertEquals("原文", gateway.blocks.single().text)
         assertFalse(viewModel.editor.value!!.imageBusy)
         assertNotNull(viewModel.notice.value)
+        assertEquals(listOf("fake-image-1"), gateway.releasedPending)
         val calls = gateway.importCount
         viewModel.importImages(List(5) { { error("unused") } }); advanceUntilIdle()
         assertEquals(calls, gateway.importCount)
@@ -377,6 +378,7 @@ class DiaryViewModelTest {
         var saveCount = 0
         var closed = false
         var deleted = false
+        val releasedPending = mutableListOf<String>()
         override suspend fun open(day: LocalDate) = OpenedDiary(EditSession(day), blocks, 0, exists, title)
         override suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long, title: String): SaveResult {
             delay(saveDelay)
@@ -395,7 +397,10 @@ class DiaryViewModelTest {
             importCount++
             delay(importDelay)
             if (failImport || importCount == failImportAt) throw IOException("模拟读取失败")
-            return "fake-image"
+            return "fake-image-$importCount"
+        }
+        override suspend fun releasePendingImages(session: EditSession, names: List<String>) {
+            releasedPending += names
         }
     }
 }

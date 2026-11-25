@@ -78,6 +78,9 @@ interface DiaryDao {
     @Query("SELECT imageName FROM diary_blocks WHERE imageName IS NOT NULL")
     suspend fun imageReferences(): List<String>
 
+    @Query("UPDATE diary_blocks SET imageName = :newName WHERE imageName = :oldName")
+    suspend fun replaceImageName(oldName: String, newName: String)
+
     @Insert
     suspend fun insertDiary(diary: DiaryEntity)
 
