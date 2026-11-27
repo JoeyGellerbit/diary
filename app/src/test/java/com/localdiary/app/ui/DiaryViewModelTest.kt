@@ -6,6 +6,7 @@ import com.localdiary.app.data.*
 import java.io.InputStream
 import java.io.IOException
 import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -362,11 +363,50 @@ class DiaryViewModelTest {
         assertEquals(day, gateway.savedDay)
     }
 
+    @Test fun lastEditedAtTracksSuccessfulSavesOnlyAndWordCountIgnoresWhitespaceAndTitle() = runTest(dispatcher) {
+        viewModel.open(day); runCurrent()
+        assertNull(viewModel.editor.value!!.lastEditedAt)
+        assertEquals(0, countBodyCharacters(viewModel.editor.value!!.blocks))
+
+        val id = viewModel.editor.value!!.blocks.single().id
+        viewModel.changeTitle(TextFieldValue("只算正文的标题"))
+        assertEquals(0, countBodyCharacters(viewModel.editor.value!!.blocks))
+
+        gateway.failSave = true
+        viewModel.changeText(id, TextFieldValue("初次保存失败"))
+        advanceUntilIdle()
+        assertTrue(viewModel.editor.value!!.saveFailed)
+        assertNull(viewModel.editor.value!!.lastEditedAt)
+
+        gateway.failSave = false
+        gateway.nextSaveTimestamp = 1_700_000_000_000L
+        viewModel.retry(); advanceUntilIdle()
+        assertEquals(1_700_000_000_000L, viewModel.editor.value!!.lastEditedAt)
+
+        gateway.nextSaveTimestamp = 1_700_000_060_000L
+        viewModel.changeText(id, TextFieldValue("你好 world 123！\n\t\u3000🌿"))
+        assertEquals(12, countBodyCharacters(viewModel.editor.value!!.blocks))
+        advanceUntilIdle()
+        assertEquals(1_700_000_060_000L, viewModel.editor.value!!.lastEditedAt)
+        assertEquals("06:14", formatLastEditedTime(1_700_000_060_000L, ZoneId.of("Asia/Shanghai")))
+
+        viewModel.back(); advanceUntilIdle()
+        gateway.exists = true
+        gateway.lastEditedAt = null
+        gateway.blocks = listOf(DiaryBlock(text = "  \n\t"), DiaryBlock(imageName = "old-image"))
+        viewModel.open(day.minusDays(1)); advanceUntilIdle()
+        assertNull(viewModel.editor.value!!.lastEditedAt)
+        assertEquals(0, countBodyCharacters(viewModel.editor.value!!.blocks))
+    }
+
     private class FakeDiary : DiaryGateway {
         override val summaries = MutableStateFlow(emptyList<DiarySummary>())
+        override val effectiveDiaryCount = MutableStateFlow(0)
         var blocks = emptyList<DiaryBlock>()
         var title = ""
         var exists = false
+        var lastEditedAt: Long? = null
+        var nextSaveTimestamp = 1_700_000_000_000L
         var savedDay: LocalDate? = null
         var importDelay = 0L
         var saveDelay = 0L
@@ -379,14 +419,16 @@ class DiaryViewModelTest {
         var closed = false
         var deleted = false
         val releasedPending = mutableListOf<String>()
-        override suspend fun open(day: LocalDate) = OpenedDiary(EditSession(day), blocks, 0, exists, title)
+        override suspend fun open(day: LocalDate) = OpenedDiary(EditSession(day), blocks, 0, exists, title, lastEditedAt)
         override suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long, title: String): SaveResult {
             delay(saveDelay)
             if (failSave) throw IOException("模拟磁盘满")
             check(!deleted)
             this.blocks = blocks; this.title = title; saveCount++
             savedDay = session.day
-            return SaveResult(revision, true)
+            lastEditedAt = nextSaveTimestamp
+            effectiveDiaryCount.value = if (blocks.any { it.imageName != null || it.text.isNotBlank() }) 1 else 0
+            return SaveResult(revision, true, lastEditedAt)
         }
         override suspend fun close(session: EditSession) { closed = true }
         override suspend fun delete(session: EditSession) {

@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,11 +25,12 @@ data class DiaryBlock(
 
 data class EditSession(val day: LocalDate, val token: String = UUID.randomUUID().toString())
 data class OpenedDiary(val session: EditSession, val blocks: List<DiaryBlock>, val revision: Long, val exists: Boolean,
-    val title: String = "")
-data class SaveResult(val revision: Long, val exists: Boolean)
+    val title: String = "", val lastEditedAt: Long? = null)
+data class SaveResult(val revision: Long, val exists: Boolean, val lastEditedAt: Long? = null)
 
 interface DiaryGateway {
     val summaries: Flow<List<DiarySummary>>
+    val effectiveDiaryCount: Flow<Int>
     suspend fun open(day: LocalDate): OpenedDiary
     suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long, title: String = ""): SaveResult
     suspend fun delete(session: EditSession)
@@ -41,12 +43,20 @@ class DiaryRepository(
     private val database: DiaryDatabase,
     val images: ImageStore,
     private val maintenanceScope: CoroutineScope? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : DiaryGateway {
     private val dao = database.diaryDao()
     private val sessions = mutableMapOf<LocalDate, String>()
     private val maintenanceMutex = Mutex()
     private var recovered = false
     override val summaries = dao.observeSummaries()
+    override val effectiveDiaryCount: Flow<Int> = dao.observeContentSlices().map { slices ->
+        slices.asSequence()
+            .filter { it.hasImage || it.text.isNotBlank() }
+            .map { it.day }
+            .distinct()
+            .count()
+    }
 
     private suspend fun <T> mutate(action: suspend () -> T): T = withContext(Dispatchers.IO) {
         images.mutex.withLock {
@@ -70,7 +80,7 @@ class DiaryRepository(
         }
         sessions[day] = session.token
         OpenedDiary(session, blocks.map { DiaryBlock(it.id, it.text, it.imageName, it.imageGroupId) }, entry?.revision ?: 0, entry != null,
-            entry?.title.orEmpty())
+            entry?.title.orEmpty(), entry?.lastEditedAt)
     }
 
     suspend fun datesInMonth(month: YearMonth): List<LocalDate> = withContext(Dispatchers.IO) {
@@ -87,16 +97,16 @@ class DiaryRepository(
         val result = database.withTransaction {
             val old = dao.diary(session.day.toString())
             when {
-                old != null && revision <= old.revision -> SaveResult(old.revision, true)
+                old != null && revision <= old.revision -> SaveResult(old.revision, true, old.lastEditedAt)
                 old == null && title.isBlank() && blocks.none { it.imageName != null || it.text.isNotBlank() } -> {
                     committed = true
-                    SaveResult(revision, false)
+                    SaveResult(revision, false, null)
                 }
                 else -> {
                     committed = true
-                    val now = System.currentTimeMillis()
-                    if (old == null) dao.insertDiary(DiaryEntity(session.day.toString(), now, now, revision, title))
-                    else dao.updateDiary(session.day.toString(), now, revision, title)
+                    val now = clock()
+                    if (old == null) dao.insertDiary(DiaryEntity(session.day.toString(), now, now, revision, title, now))
+                    else dao.updateDiary(session.day.toString(), now, revision, title, now)
                     val newEntities = blocks.mapIndexed { position, block ->
                         BlockEntity(block.id, session.day.toString(), position, block.text, block.imageName, block.imageGroupId)
                     }
@@ -104,7 +114,7 @@ class DiaryRepository(
                         dao.deleteBlocks(session.day.toString())
                         dao.insertBlocks(newEntities)
                     }
-                    SaveResult(revision, true)
+                    SaveResult(revision, true, now)
                 }
             }
         }

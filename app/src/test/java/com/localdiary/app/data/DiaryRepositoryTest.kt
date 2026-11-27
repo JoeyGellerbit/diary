@@ -41,11 +41,11 @@ class DiaryRepositoryTest {
         reopen()
     }
 
-    private fun reopen() {
+    private fun reopen(clock: () -> Long = System::currentTimeMillis) {
         database = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), DiaryDatabase::class.java,
             File(directory, "diary.db").path).addMigrations(DiaryDatabase.MIGRATION_1_2, DiaryDatabase.MIGRATION_2_3,
-                DiaryDatabase.MIGRATION_3_4).build()
-        repository = DiaryRepository(database, ImageStore(File(directory, "images")))
+                DiaryDatabase.MIGRATION_3_4, DiaryDatabase.MIGRATION_4_5).build()
+        repository = DiaryRepository(database, ImageStore(File(directory, "images")), clock = clock)
     }
 
     @After fun tearDown() { database.close(); directory.deleteRecursively() }
@@ -594,6 +594,107 @@ class DiaryRepositoryTest {
         assertTrue(repository.images.file(image).isFile)
         assertEquals(1, File(directory, "images").listFiles()!!.size)
         assertEquals("原记录", database.diaryDao().blocks(day.toString()).first().text)
+    }
+
+    @Test fun versionFourMigrationPreservesExistingDiariesWithNullLastEditedAtAndTracksNewSaves() = runBlocking {
+        database.close()
+        SQLiteDatabase.openOrCreateDatabase(File(directory, "diary.db"), null).use { old ->
+            old.execSQL("CREATE TABLE diaries (day TEXT NOT NULL PRIMARY KEY, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, revision INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '')")
+            old.execSQL("CREATE TABLE diary_blocks (id TEXT NOT NULL PRIMARY KEY, day TEXT NOT NULL, position INTEGER NOT NULL, text TEXT NOT NULL, imageName TEXT, imageGroupId TEXT, FOREIGN KEY(day) REFERENCES diaries(day) ON DELETE CASCADE)")
+            old.execSQL("CREATE UNIQUE INDEX index_diary_blocks_day_position ON diary_blocks(day, position)")
+            old.execSQL("CREATE TABLE legacy_import_receipts (day TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL)")
+            old.execSQL("INSERT INTO diaries VALUES (?, 1000, 2000, 3, '旧日记标题')", arrayOf(day.toString()))
+            old.execSQL("INSERT INTO diary_blocks VALUES ('old-b1', ?, 0, '旧日记正文', NULL, NULL)", arrayOf(day.toString()))
+            old.version = 4
+        }
+        var currentTime = 1_700_000_000_000L
+        reopen { currentTime }
+        val legacy = repository.open(day)
+        assertTrue(legacy.exists)
+        assertNull(legacy.lastEditedAt)
+        assertEquals("旧日记标题", legacy.title)
+        assertEquals("旧日记正文", legacy.blocks.single().text)
+        repository.close(legacy.session)
+
+        val blankToday = repository.open(day.plusDays(2))
+        val blankResult = repository.save(blankToday.session, listOf(DiaryBlock(text = " \n\t")), 1, " ")
+        assertFalse(blankResult.exists)
+        assertNull(blankResult.lastEditedAt)
+        repository.close(blankToday.session)
+
+        val newDay = day.plusDays(1)
+        val created = repository.open(newDay)
+        val firstSave = repository.save(created.session, listOf(DiaryBlock(text = "新日记正文")), 1, "新标题")
+        assertTrue(firstSave.exists)
+        assertEquals(1_700_000_000_000L, firstSave.lastEditedAt)
+
+        val sqlite = database.openHelper.writableDatabase
+        sqlite.execSQL("CREATE TRIGGER fail_edited_at BEFORE UPDATE ON diaries BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END")
+        currentTime = 1_700_000_060_000L
+        assertThrows(Exception::class.java) {
+            runBlocking { repository.save(created.session, listOf(DiaryBlock(text = "失败更新")), 2, "新标题") }
+        }
+        assertEquals(1_700_000_000_000L, database.diaryDao().diary(newDay.toString())!!.lastEditedAt)
+        sqlite.execSQL("DROP TRIGGER fail_edited_at")
+
+        val secondSave = repository.save(created.session, listOf(DiaryBlock(text = "二次成功保存")), 2, "新标题")
+        assertEquals(1_700_000_060_000L, secondSave.lastEditedAt)
+        repository.close(created.session)
+
+        database.close()
+        reopen { currentTime }
+        assertNull(repository.open(day).lastEditedAt)
+        assertEquals(1_700_000_060_000L, repository.open(newDay).lastEditedAt)
+    }
+
+    @Test fun effectiveDiaryCountOnlyCountsBodyTextOrImagesAndUpdatesOnDeleteAndClear() = runBlocking {
+        val bodyDay = day
+        val imageDay = day.minusDays(1)
+        val titleOnlyDay = day.minusDays(2)
+        val clearedDay = day.minusDays(3)
+        val unsavedBlankDay = day.minusDays(4)
+
+        repository.open(bodyDay).let {
+            repository.save(it.session, listOf(DiaryBlock(text = "有正文的一天")), 1)
+            repository.close(it.session)
+        }
+        repository.open(imageDay).let {
+            val image = repository.importImage(it.session) { ByteArrayInputStream(png()) }
+            repository.save(it.session, listOf(DiaryBlock(imageName = image)), 1)
+            repository.close(it.session)
+        }
+        repository.open(titleOnlyDay).let {
+            repository.save(it.session, emptyList(), 1, "仅标题日记")
+            repository.close(it.session)
+        }
+        repository.open(clearedDay).let {
+            repository.save(it.session, listOf(DiaryBlock(text = "先写再清空")), 1, "原标题")
+            repository.save(it.session, listOf(DiaryBlock(text = " \n\t\u3000")), 2, "")
+            repository.close(it.session)
+        }
+        repository.open(unsavedBlankDay).let {
+            repository.save(it.session, listOf(DiaryBlock(text = " \n")), 1, " ")
+            repository.close(it.session)
+        }
+
+        assertEquals(2, repository.effectiveDiaryCount.first())
+
+        repository.open(titleOnlyDay).let {
+            repository.save(it.session, listOf(DiaryBlock(text = "补上正文")), it.revision + 1, "仅标题日记")
+            repository.close(it.session)
+        }
+        assertEquals(3, repository.effectiveDiaryCount.first())
+
+        repository.open(bodyDay).let {
+            repository.save(it.session, listOf(DiaryBlock(text = " \n\u3000")), it.revision + 1, "仅留标题")
+            repository.close(it.session)
+        }
+        assertEquals(2, repository.effectiveDiaryCount.first())
+
+        repository.open(imageDay).let {
+            repository.delete(it.session)
+        }
+        assertEquals(1, repository.effectiveDiaryCount.first())
     }
 
     private fun png(color: Int = android.graphics.Color.GREEN): ByteArray {

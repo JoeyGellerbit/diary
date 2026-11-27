@@ -12,7 +12,9 @@ import com.localdiary.app.data.DiaryBlock
 import com.localdiary.app.data.DiaryGateway
 import com.localdiary.app.data.EditSession
 import java.io.InputStream
+import java.text.BreakIterator
 import java.time.LocalDate
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -45,16 +47,39 @@ data class EditorState(
     val exists: Boolean,
     val editing: Boolean,
     val title: TextFieldState = TextFieldState(),
+    val lastEditedAt: Long? = null,
     val saveFailed: Boolean = false,
     val imageBusy: Boolean = false,
     val closing: Boolean = false,
     val focusId: String? = null,
 )
 
+fun countBodyCharacters(blocks: List<EditableBlock>): Int =
+    blocks.sumOf { block -> if (block.imageName != null) 0 else countEffectiveCharacters(block.value.text) }
+
+internal fun countEffectiveCharacters(text: CharSequence): Int {
+    val source = text.toString()
+    if (source.isEmpty()) return 0
+    val iterator = BreakIterator.getCharacterInstance(Locale.SIMPLIFIED_CHINESE)
+    iterator.setText(source)
+    var count = 0
+    var start = iterator.first()
+    var end = iterator.next()
+    while (end != BreakIterator.DONE) {
+        if (source.subSequence(start, end).any { !it.isWhitespace() }) {
+            count++
+        }
+        start = end
+        end = iterator.next()
+    }
+    return count
+}
+
 private data class EditorContent(val title: String, val blocks: List<DiaryBlock>)
 
 class DiaryViewModel(private val repository: DiaryGateway, private val currentDate: () -> LocalDate = { LocalDate.now() }) : ViewModel() {
     val summaries = repository.summaries.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val effectiveDiaryCount = repository.effectiveDiaryCount.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
     private val _editor = mutableStateOf<EditorState?>(null)
     val editor: State<EditorState?> = _editor
     private val _today = MutableStateFlow(currentDate())
@@ -97,6 +122,7 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
                 val blocks = editable(opened.blocks)
                 val state = EditorState(opened.session, blocks, opened.revision, opened.revision,
                     opened.exists, !opened.exists, title = TextFieldState(opened.title, TextRange.Zero),
+                    lastEditedAt = opened.lastEditedAt,
                     focusId = if (opened.exists) null else blocks.first().id)
                 recordedContent = content(state)
                 _editor.value = state
@@ -184,7 +210,8 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
                     snapshot.title.text.toString())
                 val latest = _editor.value
                 if (latest?.session != snapshot.session) return@withLock true
-                _editor.value = latest.copy(savedRevision = result.revision, exists = result.exists, saveFailed = false)
+                _editor.value = latest.copy(savedRevision = result.revision, exists = result.exists,
+                    lastEditedAt = result.lastEditedAt, saveFailed = false)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 _editor.value?.takeIf { it.session == snapshot.session }?.let { _editor.value = it.copy(saveFailed = true) }

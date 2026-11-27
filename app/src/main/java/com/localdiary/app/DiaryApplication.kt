@@ -17,7 +17,8 @@ class DiaryApplication : Application() {
     val repository: DiaryRepository by lazy {
         DiaryRepository(
             Room.databaseBuilder(this, DiaryDatabase::class.java, "diary.db")
-                .addMigrations(DiaryDatabase.MIGRATION_1_2, DiaryDatabase.MIGRATION_2_3, DiaryDatabase.MIGRATION_3_4).build(),
+                .addMigrations(DiaryDatabase.MIGRATION_1_2, DiaryDatabase.MIGRATION_2_3, DiaryDatabase.MIGRATION_3_4,
+                    DiaryDatabase.MIGRATION_4_5).build(),
             ImageStore(File(filesDir, "images")),
             maintenanceScope,
         )

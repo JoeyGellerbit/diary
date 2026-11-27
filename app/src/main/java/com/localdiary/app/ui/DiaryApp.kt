@@ -25,12 +25,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -48,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -87,26 +86,31 @@ import com.localdiary.app.data.DiarySummary
 import com.localdiary.app.R
 import com.localdiary.app.images.ImageStore
 import java.io.IOException
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private val dateFormat = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.SIMPLIFIED_CHINESE)
+private val timeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.SIMPLIFIED_CHINESE)
 private val DiaryTitleFont = FontFamily(Font(R.font.fz_xiaobiaosong))
-private const val PrivacyText = "日记文字和图片仅保存在本机，应用无需联网，不上传数据，也不使用系统云备份。\n\n首版没有备份恢复或应用锁，请使用手机自身锁屏保护。卸载应用、清除应用数据会删除全部日记；手机损坏或丢失也可能导致内容永久丢失。"
+
+internal fun formatLastEditedTime(timestamp: Long, zoneId: ZoneId = ZoneId.systemDefault()): String =
+    Instant.ofEpochMilli(timestamp).atZone(zoneId).toLocalTime().format(timeFormat)
 
 @Composable
 fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     val editor by viewModel.editor
     val today by viewModel.today.collectAsStateWithLifecycle()
     val summaries by viewModel.summaries.collectAsStateWithLifecycle()
+    val effectiveDiaryCount by viewModel.effectiveDiaryCount.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val preferences = remember { context.getSharedPreferences("diary_settings", 0) }
-    var showPrivacy by rememberSaveable { mutableStateOf(!preferences.getBoolean("privacy_seen", false)) }
+    var showStats by rememberSaveable { mutableStateOf(false) }
     var showCalendar by rememberSaveable { mutableStateOf(false) }
     var preview by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -132,7 +136,7 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     }
 
     if (editor == null) {
-        Home(summaries, loading, homeListState, viewModel::openToday, { showCalendar = true }, { showPrivacy = true }, viewModel::open)
+        Home(summaries, loading, homeListState, viewModel::openToday, { showCalendar = true }, { showStats = true }, viewModel::open)
     } else {
         Editor(editor!!, today, images, viewModel, onImage = { preview = it }, removeImage = viewModel::removeImage,
             delete = { confirmDelete = true }, addImage = {
@@ -146,11 +150,20 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
             homeReturnDay = it.toString()
             viewModel.open(it)
         })
-    if (showPrivacy) AlertDialog(onDismissRequest = {
-        showPrivacy = false; preferences.edit().putBoolean("privacy_seen", true).apply()
-    }, title = { Text("关于你的日记") }, text = { Text(PrivacyText, modifier = Modifier.verticalScroll(rememberScrollState())) }, confirmButton = {
-        TextButton(onClick = { showPrivacy = false; preferences.edit().putBoolean("privacy_seen", true).apply() }) { Text("知道了") }
-    })
+    if (showStats) AlertDialog(
+        onDismissRequest = { showStats = false },
+        title = { Text("日记统计") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("已记录日记总篇数", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("$effectiveDiaryCount 篇", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.testTag("stats-total-count"))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { showStats = false }) { Text("关闭") }
+        },
+    )
     if (notice != null) AlertDialog(onDismissRequest = { viewModel.notice.value = null }, title = { Text("操作未完成") },
         text = { Text(notice!!) }, confirmButton = { TextButton(onClick = { viewModel.notice.value = null }) { Text("知道了") } })
     if (confirmDelete && editor != null) AlertDialog(onDismissRequest = { confirmDelete = false },
@@ -162,14 +175,14 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
 
 @Composable
 private fun Home(summaries: List<DiarySummary>, loading: Boolean, listState: LazyListState, today: () -> Unit, calendar: () -> Unit,
-    privacy: () -> Unit, open: (LocalDate) -> Unit) {
+    stats: () -> Unit, open: (LocalDate) -> Unit) {
     Scaffold(floatingActionButton = {
         ExtendedFloatingActionButton(onClick = { if (!loading) today() }) { Text("写今天") }
     }, topBar = {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("日记", fontSize = 30.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
             TextButton(onClick = calendar, enabled = !loading) { Text("按日期查找") }
-            TextButton(onClick = privacy) { Text("说明") }
+            TextButton(onClick = stats) { Text("统计") }
         }
     }) { padding ->
         if (loading) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -210,6 +223,7 @@ private fun Editor(state: EditorState, today: LocalDate, images: ImageStore, vie
     val content = remember(state.blocks, state.editing) {
         editorItems(state.blocks.filter { state.editing || it.imageName != null || it.value.text.isNotEmpty() })
     }
+    val bodyWordCount by remember(state.blocks) { derivedStateOf { countBodyCharacters(state.blocks) } }
     LaunchedEffect(state.focusId, state.editing) {
         if (state.editing && state.focusId != null) {
             val index = content.indexOfFirst { item -> item.any { it.id == state.focusId } }
@@ -221,8 +235,27 @@ private fun Editor(state: EditorState, today: LocalDate, images: ImageStore, vie
             TextButton(onClick = viewModel::back, enabled = !state.closing) { Text("返回") }
             Column(Modifier.weight(1f)) {
                 Text(state.session.day.format(dateFormat), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text(state.session.day.format(DateTimeFormatter.ofPattern("EEEE", Locale.SIMPLIFIED_CHINESE)),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        state.session.day.format(DateTimeFormatter.ofPattern("EEEE", Locale.SIMPLIFIED_CHINESE)),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                    state.lastEditedAt?.takeIf { it > 0L }?.let { timestamp ->
+                        Text(
+                            formatLastEditedTime(timestamp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.alignByBaseline().testTag("diary-last-edited-time"),
+                        )
+                    }
+                }
             }
             if (state.session.day == today) {
                 TextButton(onClick = { if (state.editing) viewModel.finishEditing() else viewModel.edit() }, enabled = !state.closing && !state.imageBusy) {
@@ -241,17 +274,30 @@ private fun Editor(state: EditorState, today: LocalDate, images: ImageStore, vie
             Box(Modifier.navigationBarsPadding()) {
                 Row(Modifier.fillMaxWidth().testTag("editor-toolbar")
                     .padding(horizontal = 16.dp, vertical = if (state.editing) 0.dp else 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    if (state.saveFailed) TextButton(onClick = viewModel::retry) { Text("保存失败 · 重试", color = MaterialTheme.colorScheme.error) }
-                    else Text(when {
-                        state.imageBusy -> "正在导入图片…"
-                        state.revision > state.savedRevision || state.closing -> "保存中…"
-                        else -> "已保存"
-                    }, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (state.editing) IconButton(onClick = addImage, enabled = enabled, modifier = Modifier.size(48.dp)) {
-                        Icon(painterResource(R.drawable.ic_insert_image), contentDescription = "插入图片",
-                            tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = .38f),
-                            modifier = Modifier.size(24.dp))
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (state.saveFailed) TextButton(onClick = viewModel::retry) {
+                            Text("保存失败 · 重试", color = MaterialTheme.colorScheme.error, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        } else Text(when {
+                            state.imageBusy -> "正在导入图片…"
+                            state.revision > state.savedRevision || state.closing -> "保存中…"
+                            else -> "已保存"
+                        }, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "$bodyWordCount 字",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("diary-word-count"),
+                        )
+                        if (state.editing) IconButton(onClick = addImage, enabled = enabled, modifier = Modifier.size(48.dp)) {
+                            Icon(painterResource(R.drawable.ic_insert_image), contentDescription = "插入图片",
+                                tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = .38f),
+                                modifier = Modifier.size(24.dp))
+                        }
                     }
                 }
             }

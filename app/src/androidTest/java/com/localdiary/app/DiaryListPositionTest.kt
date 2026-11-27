@@ -71,8 +71,8 @@ class DiaryListPositionTest {
         compose.onNodeWithText("返回").performClick()
         waitForHome()
         assertCardTop(neighbor, top)
-        compose.onNodeWithText("说明").performClick()
-        compose.onNodeWithText("知道了").performClick()
+        compose.onNodeWithText("统计").performClick()
+        compose.onNodeWithText("关闭").performClick()
         assertCardTop(neighbor, top)
     }
 

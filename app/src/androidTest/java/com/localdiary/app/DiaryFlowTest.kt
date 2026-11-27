@@ -194,6 +194,95 @@ class DiaryFlowTest {
         runBlocking { assertTrue(app.repository.open(LocalDate.now()).exists) }
     }
 
+    @Test fun timestampWordCountAndHomeStatsRespectPersistenceAndCompactLayout() {
+        val app = compose.activity.application as DiaryApplication
+        assertTrue("UI tests must use the isolated debug app", app.packageName.endsWith(".debug"))
+        compose.waitForIdle()
+        compose.onNodeWithText("说明").assertDoesNotExist()
+        compose.onNodeWithText("关于你的日记").assertDoesNotExist()
+        compose.onNodeWithText("知道了").assertDoesNotExist()
+
+        val legacyDay = LocalDate.now().minusDays(2)
+        val titleOnlyDay = LocalDate.now().minusDays(3)
+        val blankDay = LocalDate.now().minusDays(4)
+        runBlocking {
+            val todayEntry = app.repository.open(LocalDate.now())
+            if (todayEntry.exists) app.repository.delete(todayEntry.session) else app.repository.close(todayEntry.session)
+            val titleOnly = app.repository.open(titleOnlyDay)
+            app.repository.save(titleOnly.session, emptyList(), titleOnly.revision + 1, "只有标题不计篇数")
+            app.repository.close(titleOnly.session)
+            val blankCleared = app.repository.open(blankDay)
+            app.repository.save(blankCleared.session, listOf(DiaryBlock(text = "先写后删")), blankCleared.revision + 1, "临时")
+            app.repository.save(blankCleared.session, listOf(DiaryBlock(text = " \n\t")), blankCleared.revision + 2, "")
+            app.repository.close(blankCleared.session)
+        }
+        compose.onNodeWithText("统计").performClick()
+        compose.onNodeWithTag("stats-total-count").assertTextEquals("0 篇")
+        compose.onNodeWithText("关闭").performClick()
+
+        runBlocking {
+            val legacy = app.repository.open(legacyDay)
+            app.repository.save(legacy.session, listOf(DiaryBlock(text = "旧日记正文")), legacy.revision + 1, "旧日记标题")
+            app.repository.close(legacy.session)
+        }
+        app.openOrCreateDatabase("diary.db", 0, null).use { db ->
+            db.execSQL("UPDATE diaries SET lastEditedAt = NULL WHERE day = ?", arrayOf(legacyDay.toString()))
+        }
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil(10000) { compose.onAllNodesWithText("旧日记标题").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("统计").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("1 篇").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("stats-total-count").assertTextEquals("1 篇")
+        compose.onNodeWithText("关闭").performClick()
+
+        compose.onNodeWithText("旧日记标题").performClick()
+        compose.waitUntil { compose.onAllNodesWithTag("diary-content").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("diary-last-edited-time").assertDoesNotExist()
+        compose.onNodeWithTag("diary-word-count").assertTextEquals("5 字")
+        compose.onNodeWithText("返回").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("写今天").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithText("写今天").performClick()
+        compose.waitUntil { compose.onAllNodesWithTag("diary-title").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("diary-last-edited-time").assertDoesNotExist()
+        compose.onNodeWithTag("diary-word-count").assertTextEquals("0 字")
+
+        compose.onNodeWithTag("diary-title").performTextReplacement("仅标题不算正文字数")
+        compose.onNodeWithTag("diary-word-count").assertTextEquals("0 字")
+        compose.onNodeWithContentDescription("日记文字").performTextReplacement("你好 world 12\n🌿 ")
+        compose.onNodeWithTag("diary-word-count").assertTextEquals("10 字")
+
+        val toolbarBounds = compose.onNodeWithTag("editor-toolbar").getUnclippedBoundsInRoot()
+        assertTrue("Editor toolbar height must stay compact: $toolbarBounds", (toolbarBounds.bottom - toolbarBounds.top).value <= 48.5f)
+        val wordCountBounds = compose.onNodeWithTag("diary-word-count").getUnclippedBoundsInRoot()
+        val insertImageBounds = compose.onNodeWithContentDescription("插入图片").getUnclippedBoundsInRoot()
+        assertTrue("Word count must sit left of insert-image icon", wordCountBounds.right.value <= insertImageBounds.left.value + 0.5f)
+
+        compose.waitUntil(10000) { compose.onAllNodesWithText("已保存").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10000) { compose.onAllNodesWithTag("diary-last-edited-time").fetchSemanticsNodes().isNotEmpty() }
+        val weekdayNode = compose.onNode(hasText("星期", substring = true))
+        val timeNode = compose.onNodeWithTag("diary-last-edited-time")
+        val timeText = timeNode.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString { it.text }
+        assertTrue("Expected HH:mm time format, got: $timeText", Regex("""^\d{2}:\d{2}$""").matches(timeText))
+        val weekdayBounds = weekdayNode.getUnclippedBoundsInRoot()
+        val timeBounds = timeNode.getUnclippedBoundsInRoot()
+        assertTrue("Time must be to the right of weekday", timeBounds.left.value >= weekdayBounds.right.value)
+
+        compose.onNodeWithText("完成").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("编辑").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("diary-word-count").assertTextEquals("10 字")
+        compose.onNodeWithTag("diary-last-edited-time").assertExists()
+
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil { compose.onAllNodesWithTag("diary-last-edited-time").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("diary-word-count").assertTextEquals("10 字")
+        compose.onNodeWithText("返回").performClick()
+        compose.waitUntil { compose.onAllNodesWithText("写今天").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("统计").performClick()
+        compose.onNodeWithTag("stats-total-count").assertTextEquals("2 篇")
+        compose.onNodeWithText("关闭").performClick()
+    }
+
     private fun saveScreen(name: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
