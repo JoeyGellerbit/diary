@@ -35,6 +35,7 @@
 - `openspec/changes/archive/2026-11-01-preserve-diary-list-position/`：已验收的返回首页保留列表位置和日期查找返回定位，交付 1.4.4。
 - `openspec/changes/archive/2026-11-02-fix-voice-composition-sync/`：已验收的语音输入合成状态兼容修复，交付 1.4.5。
 - `openspec/changes/archive/2026-11-25-optimize-app-storage-and-image-compression/`：已验收的图片等清晰度压缩去重、存量迁移、数据库回收及 Release 精简优化，交付 1.5.0。
+- `openspec/changes/archive/2026-11-27-add-diary-timestamp-and-stats/`：已验收的单篇编写时间、底栏字数统计、首页“统计”替换“说明”及移除说明弹窗，交付 1.6.0。
 - [构建说明](docs/BUILD.md)：固定工具版本与本地构建方法。
 - [验收记录](docs/VALIDATION.md)：自动测试、模拟器证据及用户手机验收确认。
 - [相册选图验证](docs/PHOTO_PICKER_VALIDATION.md)：本次系统选图、授权相册和真机待验范围。
