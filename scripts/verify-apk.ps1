@@ -1,18 +1,19 @@
-param([Parameter(Mandatory = $true)][string]$ApkPath)
+﻿param([Parameter(Mandatory = $true)][string]$ApkPath)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'use-local-tools.ps1')
 $diaryApk = (Resolve-Path -LiteralPath $ApkPath).Path
 $diaryBuildTools = Join-Path $env:ANDROID_HOME 'build-tools/35.0.0'
 $diaryPermissions = & (Join-Path $diaryBuildTools 'aapt2.exe') dump permissions $diaryApk
 if ($LASTEXITCODE -ne 0) { throw '无法读取 APK 权限' }
-if (($diaryPermissions -join "`n") -match 'android\.permission\.INTERNET') { throw 'APK 含有 INTERNET 权限' }
-$diaryAllowedPermissions = @('android.permission.READ_EXTERNAL_STORAGE', 'android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VISUAL_USER_SELECTED')
+if (($diaryPermissions -join "`n") -notmatch 'android\.permission\.INTERNET') { throw 'APK 缺少手动云备份所需的 INTERNET 权限' }
+$diaryMediaPermissions = @('android.permission.READ_EXTERNAL_STORAGE', 'android.permission.READ_MEDIA_IMAGES', 'android.permission.READ_MEDIA_VISUAL_USER_SELECTED')
+$diaryAllowedPermissions = @('android.permission.INTERNET') + $diaryMediaPermissions
 $diaryAndroidPermissions = [regex]::Matches(($diaryPermissions -join "`n"), "uses-permission: name='(android\.permission\.[^']+)'") | ForEach-Object { $_.Groups[1].Value }
 foreach ($permission in $diaryAndroidPermissions) {
     if ($permission -notin $diaryAllowedPermissions) { throw "APK 含有本功能不需要的系统权限: $permission" }
 }
 if ($diaryAndroidPermissions.Count -gt 0) {
-    foreach ($permission in $diaryAllowedPermissions) {
+    foreach ($permission in $diaryMediaPermissions) {
         if ($permission -notin $diaryAndroidPermissions) { throw "APK 缺少相册兼容权限: $permission" }
     }
     if (($diaryPermissions -join "`n") -notmatch "uses-permission: name='android\.permission\.READ_EXTERNAL_STORAGE' maxSdkVersion='32'") {
@@ -61,4 +62,4 @@ $diaryReport = [ordered]@{
 }
 New-Item -ItemType Directory -Path (Join-Path $diaryWorkspace '.local/verification') -Force | Out-Null
 $diaryReport | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $diaryWorkspace '.local/verification/apk-report.json') -Encoding utf8
-Write-Output "APK 签名、离线权限、备份资源和 ZIP 对齐检查通过。SHA-256: $($diaryReport.sha256)"
+Write-Output "APK 签名、最小权限、备份资源和 ZIP 对齐检查通过。SHA-256: $($diaryReport.sha256)"

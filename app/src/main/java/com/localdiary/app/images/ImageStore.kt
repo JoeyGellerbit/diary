@@ -160,7 +160,38 @@ class ImageStore(private val directory: File, private val availableSpace: () -> 
         return OptimizeCandidate(source, null)
     }
 
-    private fun encodeWebp(source: File, info: SourceInfo, targetW: Int, targetH: Int, output: File) {
+    fun sha256(name: String): String = sha256Hex(file(name))
+
+    fun encodeWebpForBackup(name: String, tempDir: File, outputFileName: String): File {
+        val source = file(name)
+        if (!source.isFile) throw IOException("本地图片不存在: $name")
+        if (!tempDir.isDirectory && !tempDir.mkdirs()) throw IOException("无法创建临时压缩目录")
+        val info = sourceInfo(source)
+        val longEdge = max(info.width, info.height)
+        val (targetW, targetH) = if (longEdge > MAX_BACKUP_LONG_EDGE) {
+            val scale = MAX_BACKUP_LONG_EDGE.toFloat() / longEdge
+            (info.width * scale).roundToInt().coerceAtLeast(1) to (info.height * scale).roundToInt().coerceAtLeast(1)
+        } else {
+            info.width to info.height
+        }
+        val output = File(tempDir, outputFileName)
+        try {
+            encodeWebp(source, info, targetW, targetH, output, BACKUP_WEBP_QUALITY)
+            return output
+        } catch (error: Throwable) {
+            output.delete()
+            throw error
+        }
+    }
+
+    private fun encodeWebp(
+        source: File,
+        info: SourceInfo,
+        targetW: Int,
+        targetH: Int,
+        output: File,
+        quality: Int = WEBP_QUALITY,
+    ) {
         var sample = 1
         while (info.width / (sample * 2) >= targetW && info.height / (sample * 2) >= targetH) sample *= 2
         val decoded = BitmapFactory.decodeFile(source.path, BitmapFactory.Options().apply { inSampleSize = sample })
@@ -177,7 +208,7 @@ class ImageStore(private val directory: File, private val availableSpace: () -> 
             working = orient(working, info.orientation)
             FileOutputStream(output).use { stream ->
                 val format = lossyWebpFormat()
-                if (!working.compress(format, WEBP_QUALITY, stream)) throw IOException("图片压缩失败")
+                if (!working.compress(format, quality, stream)) throw IOException("图片压缩失败")
                 stream.flush()
                 stream.fd.sync()
             }
@@ -387,6 +418,8 @@ class ImageStore(private val directory: File, private val availableSpace: () -> 
         private const val MAX_PANORAMA_LONG_EDGE = 8192
         private const val MAX_EXTREME_LONG_EDGE = 12288
         private const val WEBP_QUALITY = 90
+        private const val MAX_BACKUP_LONG_EDGE = 2048
+        private const val BACKUP_WEBP_QUALITY = 82
         private const val WEBP_REENCODE_SAVING_PERCENT = 85L
         private const val VALIDATION_DECODE_MAX_DIM = 512
         private const val WORK_DIR_NAME = "migration-work"

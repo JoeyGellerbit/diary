@@ -1,7 +1,13 @@
 package com.localdiary.app.ui
 
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.Intent
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +36,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,6 +47,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -85,12 +94,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.localdiary.app.data.DiarySummary
 import com.localdiary.app.R
 import com.localdiary.app.images.ImageStore
+import com.localdiary.app.sync.SyncProgress
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -107,6 +118,8 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     val today by viewModel.today.collectAsStateWithLifecycle()
     val summaries by viewModel.summaries.collectAsStateWithLifecycle()
     val effectiveDiaryCount by viewModel.effectiveDiaryCount.collectAsStateWithLifecycle()
+    val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
+    val backupState by viewModel.backupState.collectAsStateWithLifecycle()
     val loading by viewModel.loading.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -116,6 +129,23 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val homeListState = rememberLazyListState()
     var homeReturnDay by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingResolutionDeferred by remember { mutableStateOf<CompletableDeferred<Intent?>?>(null) }
+    val authLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val deferred = pendingResolutionDeferred
+        pendingResolutionDeferred = null
+        deferred?.complete(if (result.resultCode == Activity.RESULT_OK) result.data else null)
+    }
+    val launchAuthResolution: suspend (PendingIntent) -> Intent? = { pendingIntent ->
+        val deferred = CompletableDeferred<Intent?>()
+        pendingResolutionDeferred = deferred
+        try {
+            authLauncher.launch(IntentSenderRequest.Builder(pendingIntent).build())
+            deferred.await()
+        } catch (error: Throwable) {
+            if (pendingResolutionDeferred === deferred) pendingResolutionDeferred = null
+            throw error
+        }
+    }
     val selectPhoto = rememberPhotoSelection(
         onSelected = { uris -> viewModel.importImages(uris.map { uri ->
             { context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取图片") }
@@ -136,7 +166,18 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
     }
 
     if (editor == null) {
-        Home(summaries, loading, homeListState, viewModel::openToday, { showCalendar = true }, { showStats = true }, viewModel::open)
+        Home(
+            summaries = summaries,
+            loading = loading,
+            pendingSyncCount = pendingSyncCount,
+            syncRunning = backupState is BackupUiState.Running,
+            listState = homeListState,
+            today = viewModel::openToday,
+            calendar = { showCalendar = true },
+            stats = { showStats = true },
+            syncBackup = { viewModel.requestBackup(launchAuthResolution) },
+            open = viewModel::open,
+        )
     } else {
         Editor(editor!!, today, images, viewModel, onImage = { preview = it }, removeImage = viewModel::removeImage,
             delete = { confirmDelete = true }, addImage = {
@@ -164,6 +205,69 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
             TextButton(onClick = { showStats = false }) { Text("关闭") }
         },
     )
+    when (val currentBackup = backupState) {
+        BackupUiState.Idle -> Unit
+        is BackupUiState.Running -> {
+            val progressText = when (val progress = currentBackup.progress) {
+                SyncProgress.Authorizing -> "正在请求 Google 授权…"
+                SyncProgress.PreparingFolders -> "正在检查 Google Drive 备份目录…"
+                is SyncProgress.SyncingImages -> "正在同步图片 ${progress.current}/${progress.total}"
+                is SyncProgress.SyncingDiaries -> "正在同步日记 ${progress.current}/${progress.total}"
+            }
+            AlertDialog(
+                onDismissRequest = {},
+                properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+                title = { Text("正在云备份") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(progressText, modifier = Modifier.testTag("backup-progress-text"))
+                        when (val progress = currentBackup.progress) {
+                            is SyncProgress.SyncingImages -> LinearProgressIndicator(
+                                progress = { (progress.current.toFloat() / progress.total.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            is SyncProgress.SyncingDiaries -> LinearProgressIndicator(
+                                progress = { (progress.current.toFloat() / progress.total.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            else -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = viewModel::cancelBackup) { Text("取消") }
+                },
+            )
+        }
+        BackupUiState.AlreadySyncedPrompt -> AlertDialog(
+            onDismissRequest = viewModel::dismissBackupDialog,
+            title = { Text("云备份") },
+            text = {
+                Text(
+                    if (summaries.isEmpty()) "当前还没有可备份的日记。"
+                    else "当前所有日记均已同步至 Google Drive。"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissBackupDialog) { Text("关闭") }
+            },
+            dismissButton = if (summaries.isNotEmpty()) {
+                {
+                    TextButton(onClick = { viewModel.forceFullBackup(launchAuthResolution) }) {
+                        Text("重新全量备份")
+                    }
+                }
+            } else null,
+        )
+        is BackupUiState.ResultDialog -> AlertDialog(
+            onDismissRequest = viewModel::dismissBackupDialog,
+            title = { Text(currentBackup.title) },
+            text = { Text(currentBackup.message, modifier = Modifier.testTag("backup-result-message")) },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissBackupDialog) { Text("知道了") }
+            },
+        )
+    }
     if (notice != null) AlertDialog(onDismissRequest = { viewModel.notice.value = null }, title = { Text("操作未完成") },
         text = { Text(notice!!) }, confirmButton = { TextButton(onClick = { viewModel.notice.value = null }) { Text("知道了") } })
     if (confirmDelete && editor != null) AlertDialog(onDismissRequest = { confirmDelete = false },
@@ -174,15 +278,53 @@ fun DiaryApp(viewModel: DiaryViewModel, images: ImageStore) {
 }
 
 @Composable
-private fun Home(summaries: List<DiarySummary>, loading: Boolean, listState: LazyListState, today: () -> Unit, calendar: () -> Unit,
-    stats: () -> Unit, open: (LocalDate) -> Unit) {
+private fun Home(
+    summaries: List<DiarySummary>,
+    loading: Boolean,
+    pendingSyncCount: Int,
+    syncRunning: Boolean,
+    listState: LazyListState,
+    today: () -> Unit,
+    calendar: () -> Unit,
+    stats: () -> Unit,
+    syncBackup: () -> Unit,
+    open: (LocalDate) -> Unit,
+) {
     Scaffold(floatingActionButton = {
         ExtendedFloatingActionButton(onClick = { if (!loading) today() }) { Text("写今天") }
     }, topBar = {
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("日记", fontSize = 30.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            TextButton(onClick = calendar, enabled = !loading) { Text("按日期查找") }
-            TextButton(onClick = stats) { Text("统计") }
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("日记", fontSize = 30.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
+            TextButton(onClick = calendar, enabled = !loading, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("按日期查找", maxLines = 1)
+            }
+            TextButton(onClick = stats, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("统计", maxLines = 1)
+            }
+            IconButton(
+                onClick = syncBackup,
+                enabled = !loading && !syncRunning,
+                modifier = Modifier.size(48.dp).testTag("home-cloud-backup"),
+            ) {
+                BadgedBox(
+                    badge = {
+                        if (pendingSyncCount > 0) {
+                            Badge(modifier = Modifier.testTag("home-cloud-backup-badge")) {
+                                Text(if (pendingSyncCount > 99) "99+" else pendingSyncCount.toString())
+                            }
+                        }
+                    },
+                ) {
+                    Icon(
+                        painter = painterResource(if (pendingSyncCount == 0) R.drawable.ic_cloud_done else R.drawable.ic_cloud_sync),
+                        contentDescription = if (pendingSyncCount == 0) "云备份，已同步" else "云备份，${pendingSyncCount} 篇待同步",
+                        tint = if (pendingSyncCount == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }) { padding ->
         if (loading) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

@@ -1,5 +1,7 @@
 package com.localdiary.app.ui
 
+import android.app.PendingIntent
+import android.content.Intent
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
@@ -11,6 +13,9 @@ import androidx.lifecycle.viewModelScope
 import com.localdiary.app.data.DiaryBlock
 import com.localdiary.app.data.DiaryGateway
 import com.localdiary.app.data.EditSession
+import com.localdiary.app.sync.DriveBackupRunner
+import com.localdiary.app.sync.SyncOutcome
+import com.localdiary.app.sync.SyncProgress
 import java.io.InputStream
 import java.text.BreakIterator
 import java.time.LocalDate
@@ -75,20 +80,35 @@ internal fun countEffectiveCharacters(text: CharSequence): Int {
     return count
 }
 
+sealed interface BackupUiState {
+    data object Idle : BackupUiState
+    data class Running(val progress: SyncProgress) : BackupUiState
+    data object AlreadySyncedPrompt : BackupUiState
+    data class ResultDialog(val title: String, val message: String) : BackupUiState
+}
+
 private data class EditorContent(val title: String, val blocks: List<DiaryBlock>)
 
-class DiaryViewModel(private val repository: DiaryGateway, private val currentDate: () -> LocalDate = { LocalDate.now() }) : ViewModel() {
+class DiaryViewModel(
+    private val repository: DiaryGateway,
+    private val backupRunner: DriveBackupRunner? = null,
+    private val currentDate: () -> LocalDate = { LocalDate.now() },
+) : ViewModel() {
     val summaries = repository.summaries.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val effectiveDiaryCount = repository.effectiveDiaryCount.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    val pendingSyncCount = repository.pendingSyncCount.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
     private val _editor = mutableStateOf<EditorState?>(null)
     val editor: State<EditorState?> = _editor
     private val _today = MutableStateFlow(currentDate())
     val today = _today.asStateFlow()
     val loading = MutableStateFlow(false)
     val notice = MutableStateFlow<String?>(null)
+    private val _backupState = MutableStateFlow<BackupUiState>(BackupUiState.Idle)
+    val backupState = _backupState.asStateFlow()
     private val saves = Channel<Unit>(Channel.CONFLATED)
     private val saveMutex = Mutex()
     private var importJob: Job? = null
+    private var syncJob: Job? = null
     private var insertionAnchor: Pair<String, Int>? = null
     private var activeTextId: String? = null
     private var recordedContent: EditorContent? = null
@@ -106,6 +126,78 @@ class DiaryViewModel(private val repository: DiaryGateway, private val currentDa
     }
 
     fun openToday() = open(currentDate())
+
+    fun requestBackup(launchResolution: suspend (PendingIntent) -> Intent?) {
+        if (syncJob?.isActive == true || _backupState.value is BackupUiState.Running) return
+        if (pendingSyncCount.value <= 0) {
+            _backupState.value = BackupUiState.AlreadySyncedPrompt
+            return
+        }
+        startSync(resetAll = false, launchResolution = launchResolution)
+    }
+
+    fun forceFullBackup(launchResolution: suspend (PendingIntent) -> Intent?) {
+        if (syncJob?.isActive == true || _backupState.value is BackupUiState.Running) return
+        startSync(resetAll = true, launchResolution = launchResolution)
+    }
+
+    private fun startSync(resetAll: Boolean, launchResolution: suspend (PendingIntent) -> Intent?) {
+        val runner = backupRunner ?: return
+        _backupState.value = BackupUiState.Running(SyncProgress.Authorizing)
+        syncJob = viewModelScope.launch {
+            try {
+                if (resetAll) {
+                    repository.resetAllForFullBackup()
+                }
+                val outcome = runner.sync(launchResolution) { progress ->
+                    _backupState.value = BackupUiState.Running(progress)
+                }
+                _backupState.value = when (outcome) {
+                    is SyncOutcome.Success -> BackupUiState.ResultDialog(
+                        title = "备份完成",
+                        message = if (outcome.syncedDiaries == 0) {
+                            "所有日记已是最新备份状态。"
+                        } else {
+                            "已成功备份 ${outcome.syncedDiaries} 篇日记" +
+                                if (outcome.syncedImages > 0) "及 ${outcome.syncedImages} 张图片。" else "。"
+                        },
+                    )
+                    is SyncOutcome.PartialSuccess -> BackupUiState.ResultDialog(
+                        title = "部分备份完成",
+                        message = "已成功备份 ${outcome.syncedDiaries} 篇，${outcome.failedDiaries} 篇失败：\n${outcome.errorSummary}",
+                    )
+                    is SyncOutcome.Failed -> BackupUiState.ResultDialog(
+                        title = "备份未完成",
+                        message = buildString {
+                            if (outcome.syncedDiaries > 0) {
+                                append("已完成 ${outcome.syncedDiaries} 篇日记的备份并保存进度。\n\n")
+                            }
+                            append(outcome.reason)
+                        },
+                    )
+                }
+            } catch (error: CancellationException) {
+                if (_backupState.value is BackupUiState.Running) {
+                    _backupState.value = BackupUiState.ResultDialog("备份已取消", "已完成条目的同步状态已保留。")
+                }
+                throw error
+            } finally {
+                syncJob = null
+            }
+        }
+    }
+
+    fun cancelBackup() {
+        syncJob?.cancel()
+        syncJob = null
+        _backupState.value = BackupUiState.ResultDialog("备份已取消", "已完成的图片和日记同步状态已保留，未完成条目可稍后继续同步。")
+    }
+
+    fun dismissBackupDialog() {
+        if (_backupState.value !is BackupUiState.Running) {
+            _backupState.value = BackupUiState.Idle
+        }
+    }
 
     fun open(day: LocalDate) {
         if (loading.value || _editor.value != null) return

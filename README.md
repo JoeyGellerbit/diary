@@ -1,6 +1,6 @@
 # 日记
 
-供个人安装使用的安卓本地日记 App，支持每天一篇、独立标题、普通文字与图片交错编辑、自动保存、日期查找、单篇最后编写时间、单篇正文字数统计、首页有效日记总篇数统计及图片预览。首页使用标题预览日记，未填写标题时显示“无标题”，可在当天补写；右上角提供“按日期查找”与“统计”入口（已移除原“说明”入口及启动说明弹窗）。全部内容保存在手机上，应用没有 INTERNET 权限，不使用账号、云服务、统计或广告。
+供个人安装使用的安卓本地日记 App，支持每天一篇、独立标题、普通文字与图片交错编辑、自动保存、日期查找、单篇最后编写时间、单篇正文字数统计、首页有效日记总篇数统计、图片预览以及手动触发的 Google Drive 单向云备份。首页使用标题预览日记，未填写标题时显示“无标题”，可在当天补写；右上角提供“按日期查找”“统计”与“云备份”入口（已移除原“说明”入口及启动说明弹窗）。全部内容本地优先保存在手机上，不自动联网、不使用自有服务器、统计或广告，仅在用户主动点击“云备份”后于前台向个人 Google Drive 同步。
 
 查看日记后返回首页，列表保留打开前的浏览位置；通过“按日期查找”打开日记后返回，首页定位到该篇记录，便于继续查看邻近日期。页面“返回”和系统返回行为一致，列表仍按日期倒序排列。
 
@@ -17,8 +17,12 @@
 ## 源码与构建
 
 - `app/src/main/`：发布应用代码与资源。
-- `app/src/main/java/com/localdiary/app/images/ImageStore.kt`：图片校验、等清晰度压缩存储、去重命名、残留回收及展示解码。
+- `app/src/main/java/com/localdiary/app/images/ImageStore.kt`：图片校验、等清晰度压缩存储、去重命名、残留回收、展示解码及云备份临时 WebP 压缩。
 - `app/src/main/java/com/localdiary/app/images/PhotoSelection.kt`：系统选图约束、版本权限和本地图库读取。
+- `app/src/main/java/com/localdiary/app/sync/GoogleAuthHelper.kt`：基于 Google Identity Services `AuthorizationClient` 的 `drive.file` 授权封装。
+- `app/src/main/java/com/localdiary/app/sync/DriveApiClient.kt`：基于 OkHttp 的 Google Drive REST API v3 客户端封装。
+- `app/src/main/java/com/localdiary/app/sync/DriveFolderStore.kt`：`DiaryBackup`、`entries`、`images` 目录 ID 本地缓存。
+- `app/src/main/java/com/localdiary/app/sync/DriveBackupManager.kt`：手动前台同步流水线编排（图片去重压缩上传与日记 JSON 增量同步）。
 - `app/src/main/java/com/localdiary/app/ui/PhotoSelection.kt`：选图入口及兼容相册界面。
 - `app/src/main/java/com/localdiary/app/ui/ImageGroup.kt`：图片组排版、长按操作菜单及单张删除入口。
 - `app/src/main/java/com/localdiary/app/ui/CalendarDialog.kt`：仅已有记录可选的日期查找。

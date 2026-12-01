@@ -30,8 +30,10 @@ class MainActivity : ComponentActivity() {
     private val diaryViewModel by lazy {
         ViewModelProvider(this, object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                DiaryViewModel((application as DiaryApplication).repository) as T
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                val app = application as DiaryApplication
+                return DiaryViewModel(app.repository, app.backupRunner) as T
+            }
         })[DiaryViewModel::class.java]
     }
 

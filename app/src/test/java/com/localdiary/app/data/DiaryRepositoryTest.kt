@@ -44,7 +44,7 @@ class DiaryRepositoryTest {
     private fun reopen(clock: () -> Long = System::currentTimeMillis) {
         database = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), DiaryDatabase::class.java,
             File(directory, "diary.db").path).addMigrations(DiaryDatabase.MIGRATION_1_2, DiaryDatabase.MIGRATION_2_3,
-                DiaryDatabase.MIGRATION_3_4, DiaryDatabase.MIGRATION_4_5).build()
+                DiaryDatabase.MIGRATION_3_4, DiaryDatabase.MIGRATION_4_5, DiaryDatabase.MIGRATION_5_6).build()
         repository = DiaryRepository(database, ImageStore(File(directory, "images")), clock = clock)
     }
 
@@ -695,6 +695,85 @@ class DiaryRepositoryTest {
             repository.delete(it.session)
         }
         assertEquals(1, repository.effectiveDiaryCount.first())
+    }
+
+    @Test fun versionFiveMigrationMarksExistingEntriesPendingTracksImagesAndResetsOnEdit() = runBlocking {
+        database.close()
+        val legacyImageName = "${UUID.randomUUID()}.image"
+        val imagesDir = File(directory, "images").apply { mkdirs() }
+        val legacyBytes = png(android.graphics.Color.BLUE)
+        File(imagesDir, legacyImageName).writeBytes(legacyBytes)
+        SQLiteDatabase.openOrCreateDatabase(File(directory, "diary.db"), null).use { old ->
+            old.execSQL("CREATE TABLE diaries (day TEXT NOT NULL PRIMARY KEY, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, revision INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', lastEditedAt INTEGER)")
+            old.execSQL("CREATE TABLE diary_blocks (id TEXT NOT NULL PRIMARY KEY, day TEXT NOT NULL, position INTEGER NOT NULL, text TEXT NOT NULL, imageName TEXT, imageGroupId TEXT, FOREIGN KEY(day) REFERENCES diaries(day) ON DELETE CASCADE)")
+            old.execSQL("CREATE UNIQUE INDEX index_diary_blocks_day_position ON diary_blocks(day, position)")
+            old.execSQL("CREATE TABLE legacy_import_receipts (day TEXT NOT NULL PRIMARY KEY, state TEXT NOT NULL)")
+            old.execSQL("INSERT INTO diaries VALUES (?, 1000, 2000, 3, 'v5标题', 2000)", arrayOf(day.toString()))
+            old.execSQL("INSERT INTO diary_blocks VALUES ('v5-text', ?, 0, 'v5正文', NULL, NULL)", arrayOf(day.toString()))
+            old.execSQL("INSERT INTO diary_blocks VALUES ('v5-img', ?, 1, '', ?, NULL)", arrayOf(day.toString(), legacyImageName))
+            old.execSQL("INSERT INTO legacy_import_receipts VALUES ('2020-01-01', 'imported')")
+            old.version = 5
+        }
+
+        reopen()
+        val opened = repository.open(day)
+        assertTrue(opened.exists)
+        assertEquals("v5标题", opened.title)
+        assertEquals(2, opened.blocks.size)
+        assertEquals(1, repository.pendingSyncCount.first())
+        val migratedEntity = database.diaryDao().diary(day.toString())!!
+        assertNull(migratedEntity.driveFileId)
+        assertEquals(SyncStatus.PENDING, migratedEntity.syncStatus)
+        assertEquals("imported", database.diaryDao().legacyReceipt("2020-01-01")?.state)
+
+        val trackedImage = database.diaryDao().imageSyncByPath(File(imagesDir, legacyImageName).absolutePath)
+        assertNotNull(trackedImage)
+        assertEquals(64, trackedImage!!.sha256.length)
+        assertEquals(SyncStatus.PENDING, trackedImage.syncStatus)
+
+        repository.markDiarySynced(day.toString(), "drive-entry-1", opened.revision)
+        assertEquals(0, repository.pendingSyncCount.first())
+
+        val newImageName = repository.importImage(opened.session) { ByteArrayInputStream(png(android.graphics.Color.RED)) }
+        val newImageRecord = database.diaryDao().imageSyncByPath(File(imagesDir, newImageName).absolutePath)
+        assertNotNull(newImageRecord)
+        assertEquals(repository.images.sha256(newImageName), newImageRecord!!.sha256)
+
+        repository.save(opened.session, opened.blocks + DiaryBlock(imageName = newImageName), opened.revision + 1, "修改后的标题")
+        val updatedEntity = database.diaryDao().diary(day.toString())!!
+        assertEquals(SyncStatus.PENDING, updatedEntity.syncStatus)
+        assertEquals("drive-entry-1", updatedEntity.driveFileId)
+        assertEquals(1, repository.pendingSyncCount.first())
+
+        // Removing the new image cleans its disk file and image sync table row
+        repository.save(opened.session, opened.blocks, opened.revision + 2, "修改后的标题")
+        assertFalse(repository.images.file(newImageName).exists())
+        assertNull(database.diaryDao().imageSyncByPath(File(imagesDir, newImageName).absolutePath))
+        repository.close(opened.session)
+    }
+
+    @Test fun backupWebpCompressionScalesDownLongEdgeWithoutMutatingOriginal(): Unit = runBlocking {
+        val opened = repository.open(day)
+        val largeBitmap = Bitmap.createBitmap(3000, 1500, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.CYAN) }
+        val largeBytes = ByteArrayOutputStream().use { out ->
+            largeBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            largeBitmap.recycle()
+            out.toByteArray()
+        }
+        val imageName = repository.importImage(opened.session) { ByteArrayInputStream(largeBytes) }
+        repository.save(opened.session, listOf(DiaryBlock(imageName = imageName)), 1)
+        repository.close(opened.session)
+
+        val originalLength = repository.images.file(imageName).length()
+        val tempDir = File(directory, "backup-temp")
+        val compressed = repository.images.encodeWebpForBackup(imageName, tempDir, "test.webp")
+        assertTrue(compressed.isFile)
+        val decoded = android.graphics.BitmapFactory.decodeFile(compressed.path)
+        assertNotNull(decoded)
+        assertTrue(maxOf(decoded.width, decoded.height) <= 2048)
+        decoded.recycle()
+        assertEquals(originalLength, repository.images.file(imageName).length())
+        tempDir.deleteRecursively()
     }
 
     private fun png(color: Int = android.graphics.Color.GREEN): ByteArray {

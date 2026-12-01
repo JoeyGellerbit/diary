@@ -2,6 +2,7 @@ package com.localdiary.app.data
 
 import androidx.room.withTransaction
 import com.localdiary.app.images.ImageStore
+import java.io.File
 import java.io.InputStream
 import java.time.LocalDate
 import java.time.YearMonth
@@ -10,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -28,15 +30,22 @@ data class OpenedDiary(val session: EditSession, val blocks: List<DiaryBlock>, v
     val title: String = "", val lastEditedAt: Long? = null)
 data class SaveResult(val revision: Long, val exists: Boolean, val lastEditedAt: Long? = null)
 
+data class PendingDiaryBackup(
+    val diary: DiaryEntity,
+    val blocks: List<BlockEntity>,
+)
+
 interface DiaryGateway {
     val summaries: Flow<List<DiarySummary>>
     val effectiveDiaryCount: Flow<Int>
+    val pendingSyncCount: Flow<Int> get() = flowOf(0)
     suspend fun open(day: LocalDate): OpenedDiary
     suspend fun save(session: EditSession, blocks: List<DiaryBlock>, revision: Long, title: String = ""): SaveResult
     suspend fun delete(session: EditSession)
     suspend fun close(session: EditSession)
     suspend fun importImage(session: EditSession, openSource: () -> InputStream): String
     suspend fun releasePendingImages(session: EditSession, names: List<String>) {}
+    suspend fun resetAllForFullBackup() {}
 }
 
 class DiaryRepository(
@@ -50,6 +59,7 @@ class DiaryRepository(
     private val maintenanceMutex = Mutex()
     private var recovered = false
     override val summaries = dao.observeSummaries()
+    override val pendingSyncCount: Flow<Int> = dao.observePendingSyncCount()
     override val effectiveDiaryCount: Flow<Int> = dao.observeContentSlices().map { slices ->
         slices.asSequence()
             .filter { it.hasImage || it.text.isNotBlank() }
@@ -67,8 +77,11 @@ class DiaryRepository(
 
     private suspend fun ensureRecoveredLocked() {
         if (!recovered) {
-            images.reconcile(dao.imageReferences().toSet())
+            val refs = dao.imageReferences().toSet()
+            images.reconcile(refs)
             images.clearWorkDirectory()
+            refs.forEach { ensureImageSyncTrackedLocked(it) }
+            pruneMissingImageSyncRecordsLocked(refs)
             recovered = true
         }
     }
@@ -127,7 +140,9 @@ class DiaryRepository(
 
     override suspend fun importImage(session: EditSession, openSource: () -> InputStream): String = mutate {
         checkActive(session)
-        images.import(session.token, openSource)
+        val name = images.import(session.token, openSource)
+        ensureImageSyncTrackedLocked(name)
+        name
     }
 
     override suspend fun releasePendingImages(session: EditSession, names: List<String>) {
@@ -194,7 +209,12 @@ class DiaryRepository(
                         if (nextLegacy !in dao.imageReferences()) return@withLock false
                         if (!images.installMigrationTarget(prepared)) return@withLock false
                         database.withTransaction {
+                            val affectedSyncedDays = dao.syncedDaysUsingImage(prepared.oldName)
                             dao.replaceImageName(prepared.oldName, prepared.newName)
+                            val newSync = ensureImageSyncTrackedLocked(prepared.newName)
+                            if (newSync?.syncStatus != SyncStatus.SYNCED) {
+                                affectedSyncedDays.forEach { dao.markDiaryPending(it) }
+                            }
                         }
                         collectUnusedImages()
                         true
@@ -247,10 +267,75 @@ class DiaryRepository(
 
     private suspend fun collectUnusedImages() {
         try {
-            images.reconcile(dao.imageReferences().toSet())
+            val refs = dao.imageReferences().toSet()
+            images.reconcile(refs)
+            pruneMissingImageSyncRecordsLocked(refs)
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             // 事务已提交；文件回收失败留待后续重试，不误报日记保存或删除失败。
+        }
+    }
+
+    private suspend fun ensureImageSyncTrackedLocked(imageName: String): ImageSyncEntity? {
+        val file = runCatching { images.file(imageName) }.getOrNull() ?: return null
+        if (!file.isFile) return null
+        val path = file.absolutePath
+        val existing = dao.imageSyncByPath(path)
+        if (existing != null) {
+            if (existing.sha256.isEmpty()) {
+                val sha256 = images.sha256(imageName)
+                dao.updateImageSha256(path, sha256)
+                return existing.copy(sha256 = sha256)
+            }
+            return existing
+        }
+        val sha256 = images.sha256(imageName)
+        val created = ImageSyncEntity(localPath = path, sha256 = sha256, syncStatus = SyncStatus.PENDING)
+        dao.insertImageSyncIgnore(created)
+        return dao.imageSyncByPath(path)
+    }
+
+    private suspend fun pruneMissingImageSyncRecordsLocked(activeRefs: Set<String>) {
+        val activePaths = activeRefs.mapNotNull { runCatching { images.file(it).absolutePath }.getOrNull() }.toSet()
+        dao.allImageSyncs().forEach { record ->
+            if (record.localPath !in activePaths && !File(record.localPath).isFile) {
+                dao.deleteImageSync(record.localPath)
+            }
+        }
+    }
+
+    suspend fun pendingBackupDiaries(): List<PendingDiaryBackup> = mutate {
+        dao.pendingDiaries().map { diary ->
+            val blocks = dao.blocks(diary.day)
+            blocks.mapNotNull { it.imageName }.distinct().forEach { ensureImageSyncTrackedLocked(it) }
+            PendingDiaryBackup(diary, blocks)
+        }
+    }
+
+    suspend fun ensureImageSyncRecord(imageName: String): ImageSyncEntity? = mutate {
+        ensureImageSyncTrackedLocked(imageName)
+    }
+
+    suspend fun findSyncedImageBySha256(sha256: String): ImageSyncEntity? = withContext(Dispatchers.IO) {
+        dao.findSyncedImageBySha256(sha256)
+    }
+
+    suspend fun markImageSynced(localPath: String, driveFileId: String) = withContext(Dispatchers.IO) {
+        dao.markImageSynced(localPath, driveFileId)
+    }
+
+    suspend fun markDiarySynced(day: String, driveFileId: String, expectedRevision: Long) = withContext(Dispatchers.IO) {
+        dao.markDiarySynced(day, driveFileId, expectedRevision)
+    }
+
+    suspend fun clearDiaryDriveFileId(day: String) = withContext(Dispatchers.IO) {
+        dao.clearDiaryDriveFileId(day)
+    }
+
+    override suspend fun resetAllForFullBackup() = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            dao.resetAllDiariesForFullBackup()
+            dao.resetAllImagesForFullBackup()
         }
     }
 

@@ -1,12 +1,18 @@
 package com.localdiary.app.ui
 
+import android.app.PendingIntent
+import android.content.Intent
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.localdiary.app.data.*
+import com.localdiary.app.sync.DriveBackupRunner
+import com.localdiary.app.sync.SyncOutcome
+import com.localdiary.app.sync.SyncProgress
 import java.io.InputStream
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -399,9 +405,73 @@ class DiaryViewModelTest {
         assertEquals(0, countBodyCharacters(viewModel.editor.value!!.blocks))
     }
 
+    @Test fun backupZeroPendingPromptsAndForceFullBackupResetsAndRuns() = runTest(dispatcher) {
+        val gate = CompletableDeferred<SyncOutcome>()
+        var calls = 0
+        val runner = object : DriveBackupRunner {
+            override suspend fun sync(
+                launchResolution: suspend (PendingIntent) -> Intent?,
+                onProgress: (SyncProgress) -> Unit,
+            ): SyncOutcome {
+                calls++
+                onProgress(SyncProgress.SyncingDiaries(1, 1))
+                return gate.await()
+            }
+        }
+        val syncVm = DiaryViewModel(gateway, runner) { today }
+        runCurrent()
+
+        syncVm.requestBackup { null }
+        assertEquals(BackupUiState.AlreadySyncedPrompt, syncVm.backupState.value)
+        assertEquals(0, calls)
+
+        syncVm.forceFullBackup { null }
+        runCurrent()
+        assertEquals(1, gateway.resetFullCount)
+        assertEquals(1, calls)
+        assertTrue(syncVm.backupState.value is BackupUiState.Running)
+
+        // Duplicate clicks while running are ignored
+        syncVm.requestBackup { null }
+        assertEquals(1, calls)
+
+        gate.complete(SyncOutcome.Success(syncedDiaries = 2, syncedImages = 1))
+        advanceUntilIdle()
+        val result = syncVm.backupState.value as BackupUiState.ResultDialog
+        assertEquals("备份完成", result.title)
+        assertTrue(result.message.contains("2 篇日记"))
+    }
+
+    @Test fun backupCancellationStopsSyncAndReportsPreservedProgress() = runTest(dispatcher) {
+        gateway.pendingSyncCount.value = 3
+        val neverFinishes = CompletableDeferred<SyncOutcome>()
+        val runner = object : DriveBackupRunner {
+            override suspend fun sync(
+                launchResolution: suspend (PendingIntent) -> Intent?,
+                onProgress: (SyncProgress) -> Unit,
+            ): SyncOutcome {
+                onProgress(SyncProgress.SyncingImages(1, 2))
+                return neverFinishes.await()
+            }
+        }
+        val syncVm = DiaryViewModel(gateway, runner) { today }
+        runCurrent()
+
+        syncVm.requestBackup { null }
+        runCurrent()
+        assertEquals(BackupUiState.Running(SyncProgress.SyncingImages(1, 2)), syncVm.backupState.value)
+
+        syncVm.cancelBackup()
+        advanceUntilIdle()
+        val cancelled = syncVm.backupState.value as BackupUiState.ResultDialog
+        assertEquals("备份已取消", cancelled.title)
+    }
+
     private class FakeDiary : DiaryGateway {
         override val summaries = MutableStateFlow(emptyList<DiarySummary>())
         override val effectiveDiaryCount = MutableStateFlow(0)
+        override val pendingSyncCount = MutableStateFlow(0)
+        var resetFullCount = 0
         var blocks = emptyList<DiaryBlock>()
         var title = ""
         var exists = false
@@ -443,6 +513,9 @@ class DiaryViewModelTest {
         }
         override suspend fun releasePendingImages(session: EditSession, names: List<String>) {
             releasedPending += names
+        }
+        override suspend fun resetAllForFullBackup() {
+            resetFullCount++
         }
     }
 }
